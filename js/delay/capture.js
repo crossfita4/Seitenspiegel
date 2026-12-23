@@ -8,6 +8,7 @@ export function webCodecsAvailable() {
 export function createCapture({ video, codecs, bitrate = 2_500_000, keyEvery = 30, avcFormat = null, onChunk, onConfig = () => {}, onError = () => {} }) {
   let running = false, encoder = null, encSize = '', configuring = false, failed = false;
   let frameCount = 0, needKey = true, handle = 0, usingRaf = false, lastConfig = null, codec = '';
+  let scratch = null, sctx = null;
 
   const fail = (e) => { if (failed) return; failed = true; stop(); onError(e); };
 
@@ -33,7 +34,7 @@ export function createCapture({ video, codecs, bitrate = 2_500_000, keyEvery = 3
         output: (chunk, meta) => {
           if (meta && meta.decoderConfig) { lastConfig = meta.decoderConfig; onConfig(lastConfig, { width: w, height: h, codec: cfg.codec }); }
           if (!lastConfig) return; // ohne Beschreibung laesst sich das Bild nicht dekodieren
-          onChunk({ chunk, t: chunk.timestamp / 1000, key: chunk.type === 'key', config: lastConfig });
+          onChunk({ chunk, t: chunk.timestamp / 1000, key: chunk.type === 'key', config: lastConfig, width: w, height: h });
         },
         error: fail,
       });
@@ -52,7 +53,15 @@ export function createCapture({ video, codecs, bitrate = 2_500_000, keyEvery = 3
     if (encoder.encodeQueueSize > 4) return; // Geraet kommt nicht nach: Bild auslassen
     let frame;
     try {
-      frame = new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000), duration: 33333 });
+      // Das Bild zuerst aufrecht auf eine Zeichenflaeche bringen. Handykameras
+      // liefern oft ein liegendes Bild mit dem Vermerk «gedreht»; direkt
+      // uebernommen wuerde eine Hochformat-Aufnahme liegend und verzerrt kodiert.
+      if (!scratch || scratch.width !== w || scratch.height !== h) {
+        scratch = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+        sctx = scratch.getContext('2d', { alpha: false });
+      }
+      sctx.drawImage(video, 0, 0, w, h);
+      frame = new VideoFrame(scratch, { timestamp: Math.round(performance.now() * 1000), duration: 33333 });
       encoder.encode(frame, { keyFrame: needKey || frameCount % keyEvery === 0 });
       needKey = false; frameCount++;
     } catch (e) { fail(e); } finally { if (frame) frame.close(); }
@@ -67,7 +76,7 @@ export function createCapture({ video, codecs, bitrate = 2_500_000, keyEvery = 3
     running = false;
     if (handle) { try { usingRaf ? cancelAnimationFrame(handle) : video.cancelVideoFrameCallback(handle); } catch (_) {} }
     try { if (encoder && encoder.state !== 'closed') encoder.close(); } catch (_) {}
-    encoder = null; encSize = ''; frameCount = 0; lastConfig = null;
+    encoder = null; encSize = ''; frameCount = 0; lastConfig = null; scratch = null; sctx = null;
   }
 
   return {

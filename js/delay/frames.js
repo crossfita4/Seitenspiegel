@@ -8,6 +8,8 @@ export const FRAMES_MAX_HOLD_MS = 12000;
 
 export function createFramesEngine({ video, canvas, onError = () => {} }) {
   const ctx = canvas.getContext('2d');
+  const scratch = document.createElement('canvas');
+  const sctx = scratch.getContext('2d', { alpha: false });
   const timeline = new Timeline();
   let holdMs = FRAMES_MAX_HOLD_MS, running = false, last = 0, busy = false, raf = 0, shown = 0, drawnSeq = null;
 
@@ -20,7 +22,11 @@ export function createFramesEngine({ video, canvas, onError = () => {} }) {
     last = now; busy = true;
     try {
       const k = Math.min(1, MAX_SIDE / Math.max(w, h));
-      const bmp = await createImageBitmap(video, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k) });
+      const tw = Math.round(w * k), th = Math.round(h * k);
+      // Ueber eine Zeichenflaeche, damit ein gedrehtes Kamerabild aufrecht ankommt.
+      if (scratch.width !== tw || scratch.height !== th) { scratch.width = tw; scratch.height = th; }
+      sctx.drawImage(video, 0, 0, tw, th);
+      const bmp = await createImageBitmap(scratch);
       if (running && timeline.push({ t: now, key: true, bmp })) timeline.trimBefore(now - holdMs).forEach((e) => e.bmp.close());
       else bmp.close();
     } catch (e) { onError(e); } finally { busy = false; }

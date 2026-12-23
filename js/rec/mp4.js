@@ -10,7 +10,8 @@ export function muxMp4(entries) {
   while (from < entries.length && !entries[from].key) from++;
   const list = entries.slice(from);
   if (!list.length) throw new Error('kein Schlüsselbild');
-  const width = cfg.codedWidth || cfg.displayAspectWidth, height = cfg.codedHeight || cfg.displayAspectHeight;
+  // Groesse des aufrecht gezeichneten Bildes, so wie es kodiert wurde.
+  const width = list[0].width || cfg.codedWidth, height = list[0].height || cfg.codedHeight;
   const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width, height }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
   list.forEach((e, i) => muxer.addVideoChunk(e.chunk, i === 0 ? { decoderConfig: cfg } : undefined));
   muxer.finalize();
