@@ -7,6 +7,11 @@ import { iceConfig } from '../ice.js';
 import { openCamera, openSyntheticCamera, stopStream, cameraErrorText } from '../camera.js';
 import { createStatus, NO_CONNECTION_TEXT } from '../status.js';
 import { createWakeLock } from '../wakelock.js';
+import { createClipRecorder } from '../rec/recorder.js';
+import { renderClips } from './clips.js';
+
+const LAST_SEC = 15;
+function fmtClock(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
 function recorderIdFor(code) {
   const key = 'seitenspiegel.rec.' + code;
@@ -20,6 +25,7 @@ function recorderIdFor(code) {
 export function mountRecorder(root, route, { goHome, go }) {
   const wake = createWakeLock();
   let signal = null, link = null, stream = null, status = null, disposed = false;
+  let clipRec = null, recUi = null, recTick = 0, toastTimer = 0;
   let facing = 'environment', portrait = false, synthetic = null;
   const hooks = (window.__ssp = { role: 'recorder', view: 'start', state: '', wake, message: '' });
 
@@ -117,30 +123,84 @@ export function mountRecorder(root, route, { goHome, go }) {
       onStuck: () => { note.hidden = false; hooks.message = NO_CONNECTION_TEXT; },
       onUnstuck: () => { note.hidden = true; hooks.message = ''; },
     });
+    const recPill = h('div', { class: 'tag rec-pill', hidden: true });
+    const toastEl = h('div', { class: 'toast', role: 'status', hidden: true });
+    const recBtn = h('button', { class: 'btn recbtn', 'data-act': 'rec', onclick: () => (clipRec.state().recording ? clipRec.stop() : clipRec.start()) }, '● Aufnahme');
+    const lastBtn = h('button', { class: 'btn', 'data-act': 'last', onclick: () => clipRec.saveLast(LAST_SEC) }, `Letzte ${LAST_SEC} s`);
+    const clipsBtn = h('button', { class: 'btn', 'data-act': 'clips', onclick: openClips }, 'Aufnahmen');
+    const overlay = h('div', { class: 'overlay', hidden: true });
     root.append(
       h('section', { class: 'rec', 'data-view': 'live' },
-        h('div', { class: 'view' }, video, h('div', { class: 'hud' }, pill), note,
+        h('div', { class: 'view' }, video, h('div', { class: 'hud' }, pill, recPill), note, toastEl,
           h('div', { class: 'hint' }, h('span', {}, 'Richte das Handy so aus, dass du ganz im Bild bist.'))),
         h('div', { class: 'bar' },
+          recBtn, lastBtn, clipsBtn,
           h('button', { class: 'btn', 'data-act': 'switch', onclick: switchCamera }, 'Kamera wechseln'),
           h('button', { class: 'btn danger', 'data-act': 'end', onclick: () => { link.end(); ended('Sitzung beendet.'); } }, 'Beenden'),
         ),
+        overlay,
       ),
     );
+    const toast = (text, ms = 3500) => { toastEl.textContent = text; toastEl.hidden = false; hooks.toast = text; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms); };
+    recUi = { overlay };
+    const paintRec = (st) => {
+      recBtn.textContent = st.recording ? '■ Stopp' : '● Aufnahme';
+      recBtn.classList.toggle('on', st.recording);
+      recBtn.disabled = !st.canRec;
+      lastBtn.disabled = !st.canLast;
+      clipsBtn.textContent = st.clips ? `Aufnahmen (${st.clips})` : 'Aufnahmen';
+      recPill.hidden = !st.recording;
+      if (st.recording) recPill.textContent = `Aufnahme ${fmtClock(Date.now() - st.startedAt)}`;
+    };
+    clipRec = createClipRecorder({
+      video,
+      onState: (st, event) => {
+        hooks.rec = st;
+        paintRec(st);
+        if (event) {
+          hooks.recEvent = event;
+          if (event.type === 'saved') toast(`Gespeichert: ${event.sec} s`);
+          else if (event.type === 'error') toast(event.text, 5000);
+        }
+        if (link) link.sendControl({ t: 'rec', state: st, event: event || null });
+      },
+    });
+    hooks.clipRec = clipRec;
+    recTick = setInterval(() => paintRec(clipRec.state()), 500);
+    function openClips() {
+      overlay.hidden = false;
+      hooks.view = 'live-clips';
+      renderClips(overlay, { closeLabel: 'Schliessen', onClose: () => { overlay.hidden = true; clear(overlay); hooks.view = 'live'; clipRec.refreshCount(); } });
+    }
     hooks.preview = video;
     link = new RecorderLink({
       signal, recorderId: recorderIdFor(route.code), config: iceConfig(route),
-      onState: (s) => { hooks.state = s; status.set(s); },
+      onState: (s) => { hooks.state = s; status.set(s); if (s === 'verbunden' && clipRec) link.sendControl({ t: 'rec', state: clipRec.state(), event: null }); },
       onBusy: () => { cleanup(); showMessage('busy', 'Diese Sitzung ist schon mit einem anderen Aufnahmegerät verbunden.', [h('button', { class: 'btn', onclick: goHome }, 'Zur Startseite')]); },
       onEnded: () => ended('Sitzung beendet.'),
+      onControl: onCommand,
     });
     hooks.link = link;
     hooks.stream = () => stream;
     link.start(stream);
+    clipRec.init();
     wake.on();
   }
 
+  // Befehle vom Wiedergabegeraet: Aufnahme starten, stoppen, speichern.
+  function onCommand(m) {
+    if (!clipRec) return;
+    if (m.cmd === 'rec-start') { if (!clipRec.start()) link.sendControl({ t: 'rec', state: clipRec.state(), event: { type: 'error', text: 'Aufnahme ist auf diesem Handy nicht möglich.' } }); }
+    else if (m.cmd === 'rec-stop') clipRec.stop();
+    else if (m.cmd === 'save-last') clipRec.saveLast(Number(m.sec) || LAST_SEC);
+    else if (m.cmd === 'save-held') clipRec.saveHeld();
+    else if (m.cmd === 'hold') clipRec.hold();
+    else if (m.cmd === 'release') clipRec.release();
+    else if (m.cmd === 'state') link.sendControl({ t: 'rec', state: clipRec.state(), event: null });
+  }
+
   async function switchCamera() {
+    if (clipRec && clipRec.state().recording) await clipRec.stop(); // laufende Aufnahme zuerst sichern
     const old = stream;
     try {
       if (route.cam === 'synthetic') portrait = !portrait; else facing = facing === 'environment' ? 'user' : 'environment';
@@ -179,6 +239,8 @@ export function mountRecorder(root, route, { goHome, go }) {
   // bestehen, damit dasselbe Handy ohne neues Scannen zurueckkommen kann.
   function cleanup({ silent = false } = {}) {
     document.removeEventListener('visibilitychange', onVisible);
+    clearInterval(recTick); clearTimeout(toastTimer);
+    if (clipRec) { clipRec.destroy(); clipRec = null; }
     if (status) status.stop();
     stopStream(stream); stream = null;
     if (link && !link.ended) { if (silent) link._finish(); else link.end(); }

@@ -3,6 +3,8 @@
 //   hello{id}  Aufnahmegeraet meldet sich      welcome / busy  Antwort
 //   offer{n,sdp}, answer{n,sdp}, ice{n,c}      Verbindungsaufbau Nummer n
 //   bye                                         Sitzung beendet
+//   ctl{cmd,...}  Wiedergabegeraet -> Handy: Aufnahme steuern
+//   rec{state,event}  Handy -> Wiedergabegeraet: Stand der Aufnahme
 import { createRetry } from './reconnect.js';
 
 const DISCONNECT_GRACE_MS = 4000;
@@ -22,8 +24,8 @@ function tuneSender(pc) {
 }
 
 export class RecorderLink {
-  constructor({ signal, recorderId, config, onState = () => {}, onEnded = () => {}, onBusy = () => {} }) {
-    Object.assign(this, { signal, recorderId, config, onState, onEnded, onBusy });
+  constructor({ signal, recorderId, config, onState = () => {}, onEnded = () => {}, onBusy = () => {}, onControl = () => {} }) {
+    Object.assign(this, { signal, recorderId, config, onState, onEnded, onBusy, onControl });
     this.pc = null; this.gen = 0; this.stream = null; this.ended = false;
     this.everConnected = false; this.signalOk = true;
     this.helloTimer = 0; this.graceTimer = 0; this.pendingIce = []; this.remoteSet = false;
@@ -52,6 +54,7 @@ export class RecorderLink {
       if (m.t === 'welcome') { clearInterval(this.helloTimer); await this._offer(); }
       else if (m.t === 'busy') { clearInterval(this.helloTimer); this.ended = true; this._closePc(); this.onBusy(); }
       else if (m.t === 'bye') { this._finish(); this.onEnded('remote'); }
+      else if (m.t === 'ctl') this.onControl(m);
       else if (m.t === 'answer' && m.n === this.gen && this.pc) {
         await this.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
         this.remoteSet = true;
@@ -108,6 +111,9 @@ export class RecorderLink {
     });
   }
 
+  // Rueckmeldung an das Wiedergabegeraet (z. B. Stand der Aufnahme).
+  sendControl(m) { if (!this.ended) this.signal.send(m); }
+
   async replaceTrack(track) {
     const sender = this.pc && this.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
     if (sender) await sender.replaceTrack(track);
@@ -135,8 +141,8 @@ export class RecorderLink {
 }
 
 export class PlayerLink {
-  constructor({ signal, session, config, onStream = () => {}, onState = () => {}, onJoined = () => {}, onEnded = () => {} }) {
-    Object.assign(this, { signal, session, config, onStream, onState, onJoined, onEnded });
+  constructor({ signal, session, config, onStream = () => {}, onState = () => {}, onJoined = () => {}, onEnded = () => {}, onControl = () => {} }) {
+    Object.assign(this, { signal, session, config, onStream, onState, onJoined, onEnded, onControl });
     this.pc = null; this.n = 0; this.from = null; this.everConnected = false;
     this.pendingIce = []; this.remoteSet = false; this.ended = false;
   }
@@ -163,6 +169,7 @@ export class PlayerLink {
       else if (m.t === 'ice' && m.n === this.n && this.pc) {
         if (this.remoteSet) await this.pc.addIceCandidate(m.c).catch(() => {}); else this.pendingIce.push(m.c);
       } else if (m.t === 'bye') { this._finish(); this.onEnded('remote'); }
+      else if (m.t === 'rec') this.onControl(m);
     } catch (_) { /* naechstes Angebot des Aufnahmegeraets abwarten */ }
   }
 
@@ -189,6 +196,9 @@ export class PlayerLink {
     await pc.setLocalDescription(await pc.createAnswer());
     if (n === this.n) this.signal.send({ t: 'answer', n, sdp: pc.localDescription.sdp }, this.from);
   }
+
+  // Befehl an das Aufnahmegeraet (z. B. Aufnahme starten).
+  sendControl(m) { if (!this.ended && this.from) this.signal.send(m, this.from); }
 
   _closePc() {
     if (this.pc) { this.pc.onconnectionstatechange = null; this.pc.ontrack = null; try { this.pc.close(); } catch (_) {} this.pc = null; }

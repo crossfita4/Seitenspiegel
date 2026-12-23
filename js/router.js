@@ -2,6 +2,7 @@
 //   #/w          Wiedergabegeraet
 //   #/a          Aufnahmegeraet, Code wird eingetippt
 //   #/a/4827     Aufnahmegeraet, Code aus dem QR-Code
+//   #/c          Aufnahmen auf diesem Geraet
 export function parseRoute(hash = '', search = '') {
   const parts = String(hash).replace(/^#\/?/, '').split('/').filter(Boolean);
   const q = new URLSearchParams(search);
@@ -12,6 +13,7 @@ export function parseRoute(hash = '', search = '') {
     ice: q.get('ice') === 'block' ? 'block' : 'default',
   };
   if (parts[0] === 'w') return { view: 'player', code: null, ...opts };
+  if (parts[0] === 'c') return { view: 'clips', code: null, ...opts };
   if (parts[0] === 'a') {
     const code = /^\d{4}$/.test(parts[1] || '') ? parts[1] : null;
     return { view: 'recorder', code, ...opts };

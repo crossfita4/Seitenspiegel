@@ -7,6 +7,7 @@ import { iceConfig } from '../ice.js';
 import { joinUrl } from '../router.js';
 import { createDelay } from '../delay/index.js';
 import { clampDelay, delayLabel } from '../delay/queue.js';
+import { createDrawLayer } from '../draw.js';
 import { createStatus, NO_CONNECTION_TEXT } from '../status.js';
 import { createWakeLock } from '../wakelock.js';
 import { createControls } from './player-controls.js';
@@ -19,7 +20,7 @@ function saveDelay(s) { try { localStorage.setItem(DELAY_KEY, String(s)); } catc
 
 export function mountPlayer(root, route, { goHome }) {
   const wake = createWakeLock();
-  let session = null, signal = null, link = null, delay = null, status = null, controls = null;
+  let session = null, signal = null, link = null, delay = null, status = null, controls = null, draw = null, ackTimer = 0;
   let expiry = 0, fillTimer = 0, disposed = false, stageEls = null;
   const hooks = (window.__ssp = { role: 'player', view: 'start', state: '', wake, ended: null });
 
@@ -57,6 +58,7 @@ export function mountPlayer(root, route, { goHome }) {
       onStream: (stream) => { if (stageEls) { stageEls.video.srcObject = stream; stageEls.video.play().catch(() => {}); } },
       onState: (s) => { hooks.state = s; if (status) status.set(s); },
       onEnded: () => showEnded('Das Aufnahmegerät hat die Sitzung beendet.'),
+      onControl: onRecMessage,
     });
     link.start();
     hooks.link = link;
@@ -64,6 +66,37 @@ export function mountPlayer(root, route, { goHome }) {
     // Ein offener Code ohne Beitritt verfaellt nach 10 Minuten.
     expiry = setInterval(() => { if (session.state === 'offen' && session.msUntilExpiry() === 0) openSession(); }, 1000);
   }
+
+  // Rueckmeldung des Handys: Stand der Aufnahme und Ergebnis eines Befehls.
+  function onRecMessage(m) {
+    clearTimeout(ackTimer);
+    hooks.rec = m.state || hooks.rec;
+    if (!controls) return;
+    if (m.state) controls.setRecState(m.state);
+    const e = m.event;
+    if (!e) return;
+    hooks.recEvent = e;
+    if (e.type === 'saved') controls.toast(`Auf dem Handy gespeichert: ${e.sec} s`);
+    else if (e.type === 'started') controls.toast('Aufnahme läuft auf dem Handy.');
+    else if (e.type === 'error') controls.toast(e.text, 5000);
+  }
+
+  // Befehl an das Handy schicken; ohne Antwort einen Hinweis zeigen.
+  function command(cmd, extra = {}, { expectReply = true, pending = '' } = {}) {
+    if (!link) return;
+    link.sendControl({ t: 'ctl', cmd, ...extra });
+    if (pending && controls) controls.toast(pending, 6000);
+    if (!expectReply) return;
+    clearTimeout(ackTimer);
+    ackTimer = setTimeout(() => { if (controls) controls.toast('Keine Antwort vom Handy. Ist es noch verbunden?', 5000); }, 5000);
+  }
+  const rec = {
+    toggle: () => command(hooks.rec && hooks.rec.recording ? 'rec-stop' : 'rec-start', {}, { pending: hooks.rec && hooks.rec.recording ? 'Aufnahme wird gespeichert …' : '' }),
+    saveLast: (sec) => command('save-last', { sec }, { pending: `Letzte ${sec} s werden gespeichert …` }),
+    saveHeld: () => command('save-held', {}, { pending: 'Rückblick wird gespeichert …' }),
+    hold: () => command('hold', {}, { expectReply: false }),
+    release: () => command('release', {}, { expectReply: false }),
+  };
 
   function showPair() {
     hooks.view = 'pair';
@@ -89,24 +122,35 @@ export function mountPlayer(root, route, { goHome }) {
       let text = '';
       if (stuck) text = NO_CONNECTION_TEXT;
       else if (status && status.state === 'verbinde') text = 'Warte auf das Bild vom Aufnahmegerät …';
+      else if (delay && delay.mode === 'review') text = '';
       else if (fill > 0) text = `Verzögertes Bild in ${Math.ceil(fill / 1000)} …`;
       note.firstChild.textContent = text;
       note.hidden = !text;
       hooks.note = text;
     };
     status = createStatus(pill, { onStuck: () => { stuck = true; paintNote(); }, onUnstuck: () => { stuck = false; paintNote(); } });
-    delay = createDelay({ video, canvas });
+    const visible = () => (canvas.hidden ? video : canvas);
+    const mediaSize = () => { const el = visible(); return { w: el.videoWidth || el.width, h: el.videoHeight || el.height }; };
+    draw = createDrawLayer({ host: stage, getMediaSize: mediaSize, onChange: () => { if (controls) controls.update(); } });
+    const paintBadge = () => {
+      const st = delay.state();
+      let text = delayLabel(st.seconds);
+      if (st.mode === 'review') text = st.paused ? 'STANDBILD' : st.speed === 1 ? 'RÜCKBLICK' : `ZEITLUPE ${st.speed === 0.5 ? '½' : '¼'}×`;
+      badge.textContent = text;
+      badge.dataset.live = String(st.mode === 'live');
+      badge.dataset.mode = st.mode;
+      hooks.mode = st.mode;
+    };
+    delay = createDelay({ video, canvas, onChange: () => { paintBadge(); if (controls) controls.update(); draw.refresh(); paintNote(); } });
     const applyDelay = (sec) => {
       const s = delay.setDelay(sec);
       saveDelay(s);
-      badge.textContent = delayLabel(s);
-      badge.dataset.live = String(s === 0);
-      controls.update(s);
       hooks.delay = s;
       paintNote();
     };
-    controls = createControls({ stage, getDelay: () => delay.seconds, setDelay: applyDelay, onEnd: () => { link.end(); showEnded('Sitzung beendet.'); } });
+    controls = createControls({ stage, delay, draw, setDelay: applyDelay, rec, onEnd: () => { link.end(); showEnded('Sitzung beendet.'); } });
     stage.append(controls.el);
+    video.addEventListener('resize', () => draw.refresh());
     root.append(stage);
     applyDelay(loadDelay());
     fillTimer = setInterval(paintNote, 250);
@@ -115,9 +159,11 @@ export function mountPlayer(root, route, { goHome }) {
     status.set(hooks.state || 'verbinde');
     wake.on();
     hooks.view = 'stage';
+    command('state', {}, { expectReply: false }); // Stand der Aufnahme beim Handy abholen
     Object.assign(hooks, {
-      video, canvas, setDelay: applyDelay, stats: () => delay.stats(),
-      visible: () => (canvas.hidden ? video : canvas),
+      video, canvas, setDelay: applyDelay, stats: () => delay.stats(), review: delay, draw,
+      toast: () => { const t = stage.querySelector('.toast'); return t && !t.hidden ? t.textContent : ''; },
+      visible,
       waitBright: (bright = true, timeoutMs = 20000) => waitBrightness(() => (canvas.hidden ? video : canvas), { bright, timeoutMs }),
       box: () => { const el = canvas.hidden ? video : canvas; const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, vw: el.videoWidth || el.width, vh: el.videoHeight || el.height, sw: innerWidth, sh: innerHeight }; },
       audioTracks: () => (video.srcObject ? video.srcObject.getAudioTracks().length : 0),
@@ -129,10 +175,12 @@ export function mountPlayer(root, route, { goHome }) {
     if (status) status.stop();
     if (delay) delay.stop();
     if (controls) controls.destroy();
+    if (draw) draw.destroy();
+    clearTimeout(ackTimer);
     if (stageEls && stageEls.video) stageEls.video.srcObject = null;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     wake.off();
-    stageEls = null; delay = null; status = null; controls = null;
+    stageEls = null; delay = null; status = null; controls = null; draw = null;
   }
 
   function showEnded(text) {

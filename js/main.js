@@ -3,6 +3,7 @@ import { h, clear } from './dom.js';
 import { parseRoute } from './router.js';
 import { mountPlayer } from './views/player.js';
 import { mountRecorder } from './views/recorder.js';
+import { mountClips } from './views/clips.js';
 
 const root = document.getElementById('app');
 let unmount = null;
@@ -25,7 +26,8 @@ function mountHome() {
         h('button', { class: 'role', 'data-role': 'recorder', onclick: () => go('#/a') },
           h('strong', {}, 'Aufnahmegerät'), h('span', {}, 'Filmt dich von der Seite. Zum Beispiel dein Handy.')),
       ),
-      h('p', { class: 'small' }, 'Starte zuerst das Wiedergabegerät. Es wird kein Ton übertragen und nichts gespeichert.'),
+      h('p', { class: 'small' }, 'Starte zuerst das Wiedergabegerät. Es wird kein Ton übertragen. Gespeichert wird nur, wenn du eine Aufnahme auslöst, und nur auf dem Handy.'),
+      h('button', { class: 'link left', 'data-link': 'clips', onclick: () => go('#/c') }, 'Aufnahmen auf diesem Gerät'),
     ),
   );
   return null;
@@ -36,6 +38,7 @@ function render() {
   const route = parseRoute(location.hash, location.search);
   if (route.view === 'player') unmount = mountPlayer(root, route, { goHome, go });
   else if (route.view === 'recorder') unmount = mountRecorder(root, route, { goHome, go });
+  else if (route.view === 'clips') unmount = mountClips(root, route, { goHome, go });
   else unmount = mountHome();
 }
 

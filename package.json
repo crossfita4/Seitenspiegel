@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "jsqr": "^1.4.0",
+    "mp4-muxer": "^5.2.2",
     "peer": "^1.0.2",
     "peerjs": "^1.5.5",
     "playwright-core": "^1.66.1",

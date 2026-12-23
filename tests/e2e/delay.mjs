@@ -25,7 +25,15 @@ await player.mouse.move(600, 400);
 await player.locator('[data-act="plus"]').click();
 check('«+» stellt 1 s ein, Anzeige «−1 s»', (await badge()) === '\u22121 s' && (await player.evaluate(() => window.__ssp.delay)) === 1);
 check('Verzögertes Bild liegt über dem Live-Bild', await player.evaluate(() => !window.__ssp.canvas.hidden));
-check('Hinweis, bis das verzögerte Bild da ist', /Verzögertes Bild in/.test(await player.evaluate(() => window.__ssp.note)));
+// Der Bildspeicher laeuft staendig mit: Reicht er schon, steht das verzoegerte Bild sofort bereit.
+await player.evaluate(() => window.__ssp.setDelay(0));
+await sleep(2500);
+await player.evaluate(() => window.__ssp.setDelay(1));
+await sleep(300);
+check('Verzögertes Bild steht sofort bereit, wenn genug gespeichert ist', (await player.evaluate(() => window.__ssp.note)) === '');
+await player.evaluate(() => window.__ssp.setDelay(10));
+await sleep(300);
+check('Hinweis, solange noch nicht genug gespeichert ist', /Verzögertes Bild in/.test(await player.evaluate(() => window.__ssp.note)));
 
 for (const sec of [5, 10, 2]) {
   await player.evaluate((s) => window.__ssp.setDelay(s), sec);

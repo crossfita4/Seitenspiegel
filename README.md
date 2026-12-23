@@ -2,7 +2,10 @@
 
 Sieh dich beim Training von der Seite, während du nach vorne schaust. Ein Handy filmt dich von der Seite, ein zweites Gerät vor dir (iPad oder Laptop) zeigt das Bild wie ein Spiegel: live oder 1 bis 10 Sekunden verzögert. Gedacht für Golf (Backswing) und Weightlifting (Startposition).
 
-- Kein Ton, nichts wird gespeichert, keine Konten.
+- **Rückblick** auf dem Wiedergabegerät: die letzten rund 20 Sekunden als Standbild, in Zeitlupe (½×, ¼×) oder Bild für Bild.
+- **Zeichnen**: Linien und Winkel mit Gradanzeige über dem Bild, live und im Rückblick.
+- **Aufnahmen auf dem Handy**: «letzte Sekunden speichern» oder Start und Stopp, auch vom Wiedergabegerät aus ausgelöst.
+- Kein Ton, keine Konten. Gespeichert wird nur, wenn du eine Aufnahme auslöst, und nur im Browser des Handys.
 - Das Bild läuft direkt von Gerät zu Gerät (WebRTC).
 - Reine Web-App ohne Installation und ohne Build-Schritt.
 
@@ -11,7 +14,11 @@ Sieh dich beim Training von der Seite, während du nach vorne schaust. Ein Handy
 1. Öffne die App auf dem Gerät vor dir und wähle **Wiedergabegerät**. Es erscheinen ein QR-Code und ein vierstelliger Kurzcode.
 2. Scanne den QR-Code mit der Kamera deines Handys (oder öffne dort die App, wähle **Aufnahmegerät** und tippe den Code ein) und erlaube die Kamera.
 3. Stelle das Handy seitlich auf. Auf dem Wiedergabegerät wählst du mit **Live**, **−** und **+** zwischen Live und 1 bis 10 Sekunden Verzögerung.
-4. **Beenden** auf einem der beiden Geräte schaltet die Kamera aus und macht den Code ungültig.
+4. **Rückblick** hält das Bild an. Mit ▶, «◀ Bild», «Bild ▶», dem Tempo (1×, ½×, ¼×) und der Zeitleiste schaust du dir die letzten Sekunden an. Auf dem Laptop gehen auch Leertaste und Pfeiltasten.
+5. **Zeichnen** öffnet die Werkzeuge: «Linie» (zwei Punkte tippen oder ziehen) und «Winkel» (drei Punkte: Schenkel, Scheitel, Schenkel). Die Zeichnungen bleiben über dem Live-Bild stehen, bis du sie löschst.
+6. **Aufnahme** startet und stoppt eine Aufnahme auf dem Handy (höchstens 2 Minuten). **Letzte 15 s** speichert rückwirkend; die Länge (10 bis 30 s) wählst du mit ▾. Im Rückblick speichert «Auf Handy speichern» genau den Abschnitt, den du dir ansiehst.
+7. Auf dem Handy findest du alles unter **Aufnahmen**: ansehen, sichern (iPhone: Teilen-Dialog mit «Video sichern»; sonst Download) oder löschen.
+8. **Beenden** auf einem der beiden Geräte schaltet die Kamera aus und macht den Code ungültig.
 
 Beide Geräte sollten im gleichen WLAN sein, oder das Wiedergabegerät hängt am Hotspot des Handys. Verschiedene Netze (zum Beispiel WLAN und Mobilnetz) funktionieren ohne Relay nicht überall.
 
@@ -24,10 +31,12 @@ Beide Geräte sollten im gleichen WLAN sein, oder das Wiedergabegerät hängt am
 | `js/session.js` | Kurzcode, Ablauf nach 10 Minuten, ein Aufnahmegerät pro Sitzung |
 | `js/signal/` | Kopplung: `peerjs.js` (Betrieb, öffentlicher PeerJS-Dienst), `local.js` (Tests) |
 | `js/rtc.js`, `js/ice.js`, `js/reconnect.js` | Bildverbindung und Wiederverbinden |
-| `js/delay/` | Verzögerung: `webcodecs.js` (Standard), `frames.js` (Ersatz), `queue.js` |
-| `js/views/` | Ansichten für Wiedergabe- und Aufnahmegerät |
+| `js/delay/` | Bildspeicher für Verzögerung und Rückblick: `capture.js`, `timeline.js`, `webcodecs.js` (Standard), `frames.js` (Ersatz), `index.js` (Live, Verzögerung, Rückblick) |
+| `js/draw.js`, `js/geometry.js` | Linien und Winkel über dem Bild |
+| `js/rec/` | Aufnahmen auf dem Handy: `recorder.js` (H.264 im Arbeitsspeicher, letzte 30 s), `mp4.js`, `store.js` (IndexedDB) |
+| `js/views/` | Ansichten für Wiedergabe- und Aufnahmegerät, Liste der Aufnahmen (`#/c`) |
 | `js/camera.js`, `js/wakelock.js`, `js/status.js`, `js/qr.js` | Kamera, Bildschirm wach halten, Zustandsanzeige, QR-Code |
-| `vendor/` | PeerJS und qrcode-generator (MIT), siehe `vendor/LICENSES.md` |
+| `vendor/` | PeerJS, qrcode-generator und mp4-muxer (MIT), siehe `vendor/LICENSES.md` |
 | `spike/` | Testseite und Messwerte zur Verzögerung |
 | `tests/` | Unit-Tests und Browser-Tests |
 
@@ -49,7 +58,7 @@ npm test                         # Unit-Tests und alle Browser-Tests
 node tests/e2e/all.mjs --long    # zusätzlich die 2-Minuten-Läufe
 ```
 
-Die Browser-Tests starten Google Chrome ohne Fenster (`CHROME=/pfad/zu/chrome`, Standard `/usr/bin/google-chrome`) mit einer künstlichen Kamera. Zwei Fenster spielen Aufnahme- und Wiedergabegerät. Schalter in der Adresse, nur für Tests:
+Die Browser-Tests brauchen `ffmpeg` und `ffprobe` (Prüfung der gespeicherten Dateien). Sie starten Google Chrome ohne Fenster (`CHROME=/pfad/zu/chrome`, Standard `/usr/bin/google-chrome`) mit einer künstlichen Kamera. Zwei Fenster spielen Aufnahme- und Wiedergabegerät. Schalter in der Adresse, nur für Tests:
 
 - `?signal=local` koppelt zwei Fenster desselben Browsers ohne Internet
 - `?cam=synthetic` ersetzt die Kamera durch ein Testbild
@@ -76,6 +85,11 @@ Nach der Veröffentlichung mit echten Geräten prüfen und das Ergebnis je Gerä
 - [ ] 10 Minuten laufen lassen: Bildschirme bleiben an
 - [ ] Beenden auf dem Laptop: Handy zeigt «Sitzung beendet», Kameraanzeige erlischt
 - [ ] iPad (Safari) als Wiedergabegerät: Live und Verzögerung
+- [ ] Rückblick: Standbild, Zeitlupe ¼×, Bild für Bild
+- [ ] Linie und Winkel zeichnen, im Rückblick und live
+- [ ] «Letzte 15 s» vom Wiedergabegerät: Handy meldet «Gespeichert»
+- [ ] Aufnahme starten und stoppen, auf dem Handy ansehen und in die Fotos sichern
+- [ ] Handy wird nach 10 Minuten nicht zu warm, Bild bleibt flüssig
 - [ ] iPad am Hotspot des Handys
 
 ## Bekannte Grenzen
@@ -85,3 +99,7 @@ Nach der Veröffentlichung mit echten Geräten prüfen und das Ergebnis je Gerä
 - Ohne Relay (TURN) klappt die Verbindung zwischen verschiedenen Netzen nicht überall.
 - Der vierstellige Kurzcode ist erratbar. Er nimmt nur ein Aufnahmegerät an und verfällt ohne Beitritt nach 10 Minuten.
 - Das Wiedergabegerät muss im Vordergrund bleiben; im Hintergrund bremst der Browser die Seite.
+- Aufnahmen liegen im Speicher des Browsers auf dem Handy. Der Browser kann länger ungenutzte Daten von sich aus löschen; wichtige Aufnahmen deshalb in die Fotos oder Dateien sichern.
+- «Letzte Sekunden» braucht einen Browser mit H.264-Kodierung (WebCodecs). Fehlt sie, bleibt Start und Stopp.
+- Handy und Wiedergabegerät kodieren das Bild jetzt ständig mit (für Rückblick und «letzte Sekunden»). Das kostet Akku und kann ältere Geräte warm machen.
+- Zeichnungen lassen sich nicht verschieben, nur zurücknehmen und neu setzen. Sie werden nicht mit den Aufnahmen gespeichert.

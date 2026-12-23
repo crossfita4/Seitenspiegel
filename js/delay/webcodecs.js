@@ -1,144 +1,106 @@
-// Verzoegerung mit WebCodecs: Das Bild wird fortlaufend neu kodiert, die
-// kodierten Bilder warten in einer Warteschlange und werden nach Ablauf der
-// Verzoegerung dekodiert und gezeichnet. Braucht wenig Speicher (einige MB).
-import { DelayQueue } from './queue.js';
+// Bildspeicher mit WebCodecs: Das Bild wird fortlaufend neu kodiert und fuer
+// einige Sekunden aufbewahrt (wenige MB). Daraus entstehen die verzoegerte
+// Wiedergabe und der Rueckblick mit Zeitlupe, Standbild und Einzelbildern.
+import { Timeline } from './timeline.js';
+import { createCapture, webCodecsAvailable } from './capture.js';
 
+export { webCodecsAvailable };
 const CODECS = ['vp8', 'avc1.42E01F', 'vp09.00.10.08'];
-const KEY_EVERY = 60; // Bilder
-const MAX_HOLD_MS = 13000;
+const JUMP_FRAMES = 45; // groessere Spruenge: beim naechsten Schluesselbild neu einsetzen
 
-export function webCodecsAvailable() {
-  return typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && typeof VideoFrame === 'function';
-}
-
-async function pickConfig(width, height) {
-  for (const codec of CODECS) {
-    if (codec.startsWith('avc1') && (width % 2 || height % 2)) continue;
-    const cfg = { codec, width, height, bitrate: 2_500_000, framerate: 30, latencyMode: 'realtime' };
-    try {
-      const r = await VideoEncoder.isConfigSupported(cfg);
-      if (r && r.supported) return cfg;
-    } catch (_) { /* naechster Codec */ }
-  }
-  return null;
-}
-
-export function createWebCodecsDelay({ video, canvas, onError }) {
+export function createWebCodecsEngine({ video, canvas, onError = () => {} }) {
   const ctx = canvas.getContext('2d');
-  const queue = new DelayQueue();
-  let delayMs = 0;
-  let running = false;
-  let encoder = null;
-  let decoder = null;
-  let encSize = '';
-  let configuring = false;
-  let frameCount = 0;
-  let needKey = true;
-  let decoderReady = false;
-  let captureHandle = 0;
-  let drawTimer = 0;
-  let shown = 0;
-  let failed = false;
+  const timeline = new Timeline();
+  let holdMs = 12000, decoder = null, decodedSeq = null, drawMinTs = 0, cfgRef = null, shown = 0, failed = false, started = false;
 
-  const fail = (e) => {
-    if (failed) return;
-    failed = true;
-    stop();
-    if (onError) onError(e);
-  };
+  const fail = (e) => { if (failed) return; failed = true; api.stop(); onError(e); };
 
-  function makeDecoder() {
+  const capture = createCapture({
+    video, codecs: CODECS, keyEvery: 30,
+    onChunk: (entry) => { if (timeline.push(entry)) timeline.trimBefore(entry.t - holdMs); },
+    onError: fail,
+  });
+
+  function ensureDecoder() {
+    if (decoder && decoder.state !== 'closed') return;
     decoder = new VideoDecoder({
       output: (frame) => {
-        const w = frame.displayWidth, h = frame.displayHeight;
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-        ctx.drawImage(frame, 0, 0, w, h);
+        if (frame.timestamp >= drawMinTs) {
+          const w = frame.displayWidth, h = frame.displayHeight;
+          if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+          ctx.drawImage(frame, 0, 0, w, h);
+          shown++;
+        }
         frame.close();
-        shown++;
       },
       error: fail,
     });
-    decoderReady = false;
+    cfgRef = null;
   }
 
-  async function configureEncoder(w, h) {
-    configuring = true;
+  // Wiedergabe an einer beliebigen Stelle aufsetzen: ab dem Schluesselbild davor dekodieren.
+  function seek(t) {
+    const items = timeline.items;
+    if (!items.length) return false;
+    let idx = Math.max(0, timeline.indexAtOrBefore(t));
+    let k = timeline.keyIndexAtOrBefore(idx);
+    if (k < 0) { k = timeline.firstKeyIndexFrom(idx); if (k < 0) return false; idx = k; }
     try {
-      const cfg = await pickConfig(w, h);
-      if (!cfg) throw new Error('kein Codec');
-      if (encoder && encoder.state !== 'closed') { try { await encoder.flush(); encoder.close(); } catch (_) {} }
-      encoder = new VideoEncoder({
-        output: (chunk, meta) => {
-          queue.push({ chunk, config: meta && meta.decoderConfig ? meta.decoderConfig : null }, chunk.timestamp / 1000);
-        },
-        error: fail,
-      });
-      encoder.configure(cfg);
-      encSize = `${w}x${h}`;
-      needKey = true;
-    } catch (e) { fail(e); } finally { configuring = false; }
+      ensureDecoder();
+      decoder.reset();
+      cfgRef = items[k].config;
+      decoder.configure({ ...cfgRef, optimizeForLatency: true });
+      drawMinTs = items[idx].chunk.timestamp;
+      for (let i = k; i <= idx; i++) decoder.decode(items[i].chunk);
+      decodedSeq = items[idx].seq;
+      return true;
+    } catch (e) { fail(e); return false; }
   }
 
-  function capture() {
-    if (!running) return;
-    schedule();
-    const w = video.videoWidth, h = video.videoHeight;
-    if (!w || !h || video.readyState < 2 || configuring) return;
-    if (encSize !== `${w}x${h}`) { configureEncoder(w, h); return; }
-    if (!encoder || encoder.state !== 'configured') return;
-    if (encoder.encodeQueueSize > 4) return; // Geraet kommt nicht nach: Bild auslassen
-    let frame;
+  // Wiedergabe bis zum Zeitpunkt t vorruecken (laufender Betrieb).
+  function advanceTo(t) {
+    const items = timeline.items;
+    const idx = timeline.indexAtOrBefore(t);
+    if (idx < 0) return false;
+    if (decodedSeq === null) return seek(t);
+    const cur = timeline.indexOfSeq(decodedSeq);
+    if (cur < 0 || idx < cur || idx - cur > JUMP_FRAMES) return seek(t);
     try {
-      frame = new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) });
-      const keyFrame = needKey || frameCount % KEY_EVERY === 0;
-      encoder.encode(frame, { keyFrame });
-      needKey = false;
-      frameCount++;
-    } catch (e) { fail(e); } finally { if (frame) frame.close(); }
+      for (let i = cur + 1; i <= idx; i++) {
+        const e = items[i];
+        if (e.config !== cfgRef) { if (!e.key) continue; cfgRef = e.config; decoder.configure({ ...cfgRef, optimizeForLatency: true }); }
+        decoder.decode(e.chunk);
+      }
+      decodedSeq = items[idx].seq;
+      return true;
+    } catch (e) { fail(e); return false; }
   }
 
-  function schedule() {
-    if (video.requestVideoFrameCallback) captureHandle = video.requestVideoFrameCallback(capture);
-    else captureHandle = requestAnimationFrame(capture);
-  }
-
-  function draw() {
-    if (!running) return;
-    const now = performance.now();
-    // Sicherung: staut sich die Warteschlange, neu aufsetzen statt Speicher fuellen.
-    if (queue.oldestAgeMs(now) > MAX_HOLD_MS) { queue.clear(); needKey = true; decoderReady = false; }
-    for (const { chunk, config } of queue.due(now, delayMs)) {
-      try {
-        if (config) { decoder.configure(config); decoderReady = true; }
-        if (!decoderReady) continue;           // bis zum naechsten Schluesselbild warten
-        decoder.decode(chunk);
-      } catch (e) { fail(e); return; }
-    }
-  }
-
-  function start() {
-    if (running || failed) return;
-    running = true;
-    makeDecoder();
-    schedule();
-    drawTimer = setInterval(draw, 8);
-  }
-
-  function stop() {
-    running = false;
-    clearInterval(drawTimer);
-    if (video.cancelVideoFrameCallback && captureHandle) { try { video.cancelVideoFrameCallback(captureHandle); } catch (_) {} }
-    queue.clear();
-    for (const c of [encoder, decoder]) { try { if (c && c.state !== 'closed') c.close(); } catch (_) {} }
-    encoder = decoder = null;
-    encSize = '';
-    frameCount = 0;
-  }
-
-  return {
+  const api = {
     kind: 'webcodecs',
-    start, stop,
-    setDelayMs(ms) { delayMs = ms; },
-    stats: () => ({ kind: 'webcodecs', queued: queue.length, shown, oldestAgeMs: Math.round(queue.oldestAgeMs(performance.now())) }),
+    start() { if (started || failed) return; started = true; capture.start(); },
+    stop() {
+      started = false; capture.stop();
+      try { if (decoder && decoder.state !== 'closed') decoder.close(); } catch (_) {}
+      decoder = null; decodedSeq = null; timeline.frozen = false; timeline.clear();
+    },
+    setHoldMs(ms) { holdMs = ms; },
+    get holdMs() { return holdMs; },
+    range: () => timeline.range(),
+    advanceTo, seek,
+    // Zeitpunkt des Nachbarbildes (dir = +1 / -1) zur aktuellen Wiedergabestelle.
+    neighborTime(dir) {
+      const cur = decodedSeq === null ? -1 : timeline.indexOfSeq(decodedSeq);
+      const n = Math.min(timeline.length - 1, Math.max(0, cur + dir));
+      return timeline.length ? timeline.items[n].t : null;
+    },
+    currentTime() { const i = decodedSeq === null ? -1 : timeline.indexOfSeq(decodedSeq); return i < 0 ? null : timeline.items[i].t; },
+    // Einfrieren fuer den Rueckblick; beim Auftauen beginnt der Speicher neu.
+    freeze(on) {
+      if (on) { timeline.frozen = true; return; }
+      timeline.frozen = false; timeline.clear(); decodedSeq = null; capture.requestKey();
+    },
+    stats: () => ({ kind: 'webcodecs', queued: timeline.length, shown, codec: capture.codec, spanMs: timeline.length ? Math.round(timeline.range().end - timeline.range().start) : 0 }),
   };
+  return api;
 }

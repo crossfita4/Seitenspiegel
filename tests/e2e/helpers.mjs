@@ -16,7 +16,7 @@ export async function setup({ fakeCamera = true, extraArgs = [] } = {}) {
     if (viewport) await page.setViewportSize(viewport);
     page.on('console', (m) => { if (m.type() === 'error') logs.push(`[console] ${m.text()}`); });
     page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-    await page.goto(url + path);
+    await page.goto(/^https?:/.test(path) ? path : url + path);
     return page;
   };
   const close = async () => { await browser.close(); server.close(); };

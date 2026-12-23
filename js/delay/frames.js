@@ -1,47 +1,60 @@
-// Ersatzverfahren ohne WebCodecs: verkleinerte Einzelbilder mit tieferer
-// Bildrate in einer Warteschlange halten. Mehr Speicher, weniger Schaerfe.
-import { DelayQueue } from './queue.js';
+// Ersatz ohne WebCodecs: verkleinerte Einzelbilder mit tieferer Bildrate
+// aufbewahren. Mehr Speicher, weniger Schaerfe, kuerzerer Rueckblick.
+import { Timeline } from './timeline.js';
 
 const MAX_SIDE = 480;
 const FPS = 12;
-const MAX_HOLD_MS = 13000;
+export const FRAMES_MAX_HOLD_MS = 12000;
 
-export function createFramesDelay({ video, canvas, onError }) {
+export function createFramesEngine({ video, canvas, onError = () => {} }) {
   const ctx = canvas.getContext('2d');
-  const queue = new DelayQueue();
-  let delayMs = 0, running = false, last = 0, busy = false, timer = 0, raf = 0, shown = 0;
+  const timeline = new Timeline();
+  let holdMs = FRAMES_MAX_HOLD_MS, running = false, last = 0, busy = false, raf = 0, shown = 0, drawnSeq = null;
 
-  async function capture() {
+  async function grab() {
     if (!running) return;
-    raf = requestAnimationFrame(capture);
+    raf = requestAnimationFrame(grab);
     const now = performance.now();
     const w = video.videoWidth, h = video.videoHeight;
-    if (busy || !w || !h || now - last < 1000 / FPS) return;
+    if (busy || timeline.frozen || !w || !h || now - last < 1000 / FPS) return;
     last = now; busy = true;
     try {
       const k = Math.min(1, MAX_SIDE / Math.max(w, h));
       const bmp = await createImageBitmap(video, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k) });
-      if (running) queue.push(bmp, now); else bmp.close();
-    } catch (e) { if (onError) onError(e); } finally { busy = false; }
+      if (running && timeline.push({ t: now, key: true, bmp })) timeline.trimBefore(now - holdMs).forEach((e) => e.bmp.close());
+      else bmp.close();
+    } catch (e) { onError(e); } finally { busy = false; }
   }
 
-  function draw() {
-    const now = performance.now();
-    if (queue.oldestAgeMs(now) > MAX_HOLD_MS) queue.clear().forEach((b) => b.close());
-    const due = queue.due(now, delayMs);
-    if (!due.length) return;
-    const bmp = due[due.length - 1];
-    if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
-    ctx.drawImage(bmp, 0, 0);
-    shown++;
-    due.forEach((b) => b.close());
+  function show(idx) {
+    const e = timeline.items[idx];
+    if (!e || e.seq === drawnSeq) return !!e;
+    if (canvas.width !== e.bmp.width || canvas.height !== e.bmp.height) { canvas.width = e.bmp.width; canvas.height = e.bmp.height; }
+    ctx.drawImage(e.bmp, 0, 0);
+    drawnSeq = e.seq; shown++;
+    return true;
   }
+  const at = (t) => { const i = timeline.indexAtOrBefore(t); return i < 0 ? (timeline.length ? show(0) : false) : show(i); };
 
   return {
     kind: 'frames',
-    start() { if (running) return; running = true; raf = requestAnimationFrame(capture); timer = setInterval(draw, 16); },
-    stop() { running = false; cancelAnimationFrame(raf); clearInterval(timer); queue.clear().forEach((b) => b.close()); },
-    setDelayMs(ms) { delayMs = ms; },
-    stats: () => ({ kind: 'frames', queued: queue.length, shown, oldestAgeMs: Math.round(queue.oldestAgeMs(performance.now())) }),
+    start() { if (running) return; running = true; raf = requestAnimationFrame(grab); },
+    stop() { running = false; cancelAnimationFrame(raf); timeline.frozen = false; timeline.clear().forEach((e) => e.bmp.close()); drawnSeq = null; },
+    setHoldMs(ms) { holdMs = Math.min(ms, FRAMES_MAX_HOLD_MS); },
+    get holdMs() { return holdMs; },
+    range: () => timeline.range(),
+    advanceTo: (t) => (timeline.indexAtOrBefore(t) < 0 ? false : at(t)),
+    seek: at,
+    neighborTime(dir) {
+      const cur = drawnSeq === null ? -1 : timeline.indexOfSeq(drawnSeq);
+      const n = Math.min(timeline.length - 1, Math.max(0, cur + dir));
+      return timeline.length ? timeline.items[n].t : null;
+    },
+    currentTime() { const i = drawnSeq === null ? -1 : timeline.indexOfSeq(drawnSeq); return i < 0 ? null : timeline.items[i].t; },
+    freeze(on) {
+      if (on) { timeline.frozen = true; return; }
+      timeline.frozen = false; timeline.clear().forEach((e) => e.bmp.close()); drawnSeq = null;
+    },
+    stats: () => ({ kind: 'frames', queued: timeline.length, shown, spanMs: timeline.length ? Math.round(timeline.range().end - timeline.range().start) : 0 }),
   };
 }
