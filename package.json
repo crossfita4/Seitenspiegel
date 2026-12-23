@@ -1,0 +1,21 @@
+{
+  "name": "seitenspiegel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Live-Seitenspiegel fuer Golf und Weightlifting: Handy filmt, zweites Geraet zeigt das Bild live oder verzoegert.",
+  "scripts": {
+    "serve": "node tests/serve.mjs 8080",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/all.mjs",
+    "test": "npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "peer": "^1.0.2",
+    "peerjs": "^1.5.5",
+    "playwright-core": "^1.66.1",
+    "pngjs": "^7.0.0",
+    "qrcode-generator": "^2.0.4"
+  }
+}

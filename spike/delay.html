@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seitenspiegel – Test Verzögerung</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #111; color: #eee; font: 16px system-ui, sans-serif; }
+  .row { display: flex; gap: 12px; padding: 12px; flex-wrap: wrap; align-items: center; }
+  .stage { position: relative; width: min(100vw, 720px); aspect-ratio: 16/9; background: #000; }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  button, select { font: inherit; padding: 8px 14px; }
+  pre { padding: 0 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="row">
+  <button id="start">Kamera starten</button>
+  <label>Verzögerung <select id="sec"></select></label>
+  <label>Verfahren <select id="kind"><option value="">automatisch</option><option value="webcodecs">WebCodecs</option><option value="frames">Einzelbilder</option></select></label>
+</div>
+<div class="stage"><video id="v" autoplay playsinline muted></video><canvas id="c" hidden></canvas></div>
+<pre id="out"></pre>
+<script type="module">
+import { createDelay } from '../js/delay/index.js';
+import { openCamera, openSyntheticCamera } from '../js/camera.js';
+import { waitBrightness } from '../js/probe.js';
+const q = new URLSearchParams(location.search);
+const v = document.getElementById('v'), c = document.getElementById('c'), out = document.getElementById('out');
+const sec = document.getElementById('sec'), kind = document.getElementById('kind');
+for (let i = 0; i <= 10; i++) sec.add(new Option(i ? i + ' s' : 'Live', i));
+let delay = null, control = null;
+function build() { if (delay) delay.stop(); delay = createDelay({ video: v, canvas: c, force: kind.value || q.get('kind') || null }); delay.setDelay(+sec.value); }
+async function start() {
+  if (q.get('cam') === 'synthetic') { const s = openSyntheticCamera(); control = s.control; v.srcObject = s.stream; }
+  else v.srcObject = await openCamera('user');
+  await v.play(); build();
+}
+document.getElementById('start').onclick = start;
+sec.onchange = () => delay && delay.setDelay(+sec.value);
+kind.onchange = build;
+setInterval(() => { if (delay) out.textContent = JSON.stringify({ ...delay.stats(), heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null }, null, 1); }, 500);
+window.__spike = {
+  start, setDelay: (s) => { sec.value = s; return delay.setDelay(s); }, stats: () => delay.stats(),
+  heap: () => (performance.memory ? performance.memory.usedJSHeapSize : 0),
+  measure: async () => { const el = () => (c.hidden ? v : c); control.dark(); await waitBrightness(el, { bright: false }); await new Promise(r => setTimeout(r, 300)); const t0 = control.flash(); const t1 = await waitBrightness(el, { bright: true, timeoutMs: 15000 }); return t1 - t0; },
+};
+if (q.get('auto')) start();
+</script>
+</body>
+</html>
