@@ -14,6 +14,7 @@ const TICK_MS = 8;
 export function createDelay({ video, canvas, force = null, onChange = () => {} }) {
   let seconds = 0, mode = 'live', engine = null, timer = 0, lastTick = 0;
   const review = { pos: 0, speed: 0.25, paused: true };
+  let reviewId = 0; // zaehlt die Rueckblicke, damit sich Auswertungen zuordnen lassen
 
   const wantHold = () => (Math.max(seconds, REVIEW_WINDOW_S) + 2) * 1000;
 
@@ -78,7 +79,7 @@ export function createDelay({ video, canvas, force = null, onChange = () => {} }
       const r = engine.range();
       if (!r || r.end - r.start < 200) return false;
       engine.freeze(true);
-      mode = 'review';
+      mode = 'review'; reviewId++;
       review.pos = r.end; review.paused = true;
       canvas.hidden = false;
       engine.seek(review.pos);
@@ -124,6 +125,13 @@ export function createDelay({ video, canvas, force = null, onChange = () => {} }
       return { pos: review.pos, start: r ? r.start : 0, end: r ? r.end : 0, paused: review.paused, speed: review.speed };
     },
 
+    // Zugriff auf alle Bilder des Rueckblicks (fuer die Weightlifting-Analyse).
+    frames(opts) {
+      if (mode !== 'review' || !engine) throw new Error('Bilder lassen sich nur im Rückblick lesen');
+      return engine.openReader(opts);
+    },
+    get kind() { return engine ? engine.kind : 'none'; },
+    get reviewId() { return reviewId; },
     state: () => ({ seconds, mode, kind: engine ? engine.kind : 'none', paused: review.paused, speed: review.speed }),
     stats: () => (engine ? engine.stats() : { kind: 'none', queued: 0, shown: 0, spanMs: 0 }),
     stop() {

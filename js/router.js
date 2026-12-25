@@ -11,6 +11,8 @@ export function parseRoute(hash = '', search = '') {
     cam: q.get('cam') === 'synthetic' ? 'synthetic' : 'device',
     peer: q.get('peer') || '',
     ice: q.get('ice') === 'block' ? 'block' : 'default',
+    engine: q.get('engine') === 'frames' ? 'frames' : 'auto',
+    scene: q.get('scene') === 'lift' ? 'lift' : 'default',
   };
   if (parts[0] === 'w') return { view: 'player', code: null, ...opts };
   if (parts[0] === 'c') return { view: 'clips', code: null, ...opts };

@@ -1,6 +1,7 @@
 // Ersatz ohne WebCodecs: verkleinerte Einzelbilder mit tieferer Bildrate
 // aufbewahren. Mehr Speicher, weniger Schaerfe, kuerzerer Rueckblick.
 import { Timeline } from './timeline.js';
+import { scaledSize } from '../geometry.js';
 
 const MAX_SIDE = 480;
 const FPS = 12;
@@ -27,7 +28,7 @@ export function createFramesEngine({ video, canvas, onError = () => {} }) {
       if (scratch.width !== tw || scratch.height !== th) { scratch.width = tw; scratch.height = th; }
       sctx.drawImage(video, 0, 0, tw, th);
       const bmp = await createImageBitmap(scratch);
-      if (running && timeline.push({ t: now, key: true, bmp })) timeline.trimBefore(now - holdMs).forEach((e) => e.bmp.close());
+      if (running && timeline.push({ t: now, mt: now, key: true, bmp })) timeline.trimBefore(now - holdMs).forEach((e) => e.bmp.close());
       else bmp.close();
     } catch (e) { onError(e); } finally { busy = false; }
   }
@@ -60,6 +61,29 @@ export function createFramesEngine({ video, canvas, onError = () => {} }) {
     freeze(on) {
       if (on) { timeline.frozen = true; return; }
       timeline.frozen = false; timeline.clear().forEach((e) => e.bmp.close()); drawnSeq = null;
+    },
+    // Bilder des eingefrorenen Rueckblicks in Bloecken lesen (gleiche Schnittstelle wie bei WebCodecs).
+    openReader({ maxSide = 640, convert = (img) => img } = {}) {
+      if (!timeline.frozen) throw new Error('Bilder lassen sich nur im Rückblick lesen');
+      const items = timeline.items.slice(), gops = [];
+      for (let i = 0; i < items.length; i += 12) { const to = Math.min(items.length, i + 12) - 1; gops.push({ from: i, to, start: items[i].t, end: items[to].t, count: to - i + 1 }); }
+      const cv = document.createElement('canvas'), cctx = cv.getContext('2d', { willReadFrequently: true, alpha: false });
+      const ref = {};
+      return {
+        gops: gops.map(({ start, end, count }) => ({ start, end, count })),
+        total: items.length,
+        async readGop(i) {
+          const g = gops[i], out = [];
+          for (let j = g.from; j <= g.to; j++) {
+            const e = items[j], { w, h } = scaledSize(e.bmp.width, e.bmp.height, maxSide, ref);
+            if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+            cctx.drawImage(e.bmp, 0, 0, w, h);
+            out.push({ t: e.t, mt: e.mt, w, h, image: convert(cctx.getImageData(0, 0, w, h)) });
+          }
+          return out;
+        },
+        close() {},
+      };
     },
     stats: () => ({ kind: 'frames', queued: timeline.length, shown, spanMs: timeline.length ? Math.round(timeline.range().end - timeline.range().start) : 0 }),
   };

@@ -29,3 +29,13 @@ export function tiltDeg(a, b) {
   const d = Math.abs((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI);
   return d > 90 ? 180 - d : d;
 }
+
+// Groesse eines Bildes fuer die Analyse: laengste Seite = maxSide. Die Uebertragung
+// wechselt die Aufloesung von sich aus; damit alle Bilder eines Rueckblicks genau gleich
+// gross sind, gilt die Groesse des ersten Bildes (ref) fuer alle mit gleichem Seitenverhaeltnis.
+export function scaledSize(fw, fh, maxSide, ref) {
+  const k = maxSide / Math.max(fw, fh);
+  let w = Math.max(2, Math.round(fw * k)), h = Math.max(2, Math.round(fh * k));
+  if (!ref.w) { ref.w = w; ref.h = h; } else if (Math.abs(w / h - ref.w / ref.h) < 0.02) { w = ref.w; h = ref.h; }
+  return { w, h };
+}
