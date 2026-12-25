@@ -62,7 +62,11 @@ export function mountRecorder(root, route, { goHome, go }) {
   }
 
   async function getCamera() {
-    if (route.cam === 'synthetic') { synthetic = openSyntheticCamera({ portrait }); hooks.control = synthetic.control; return synthetic.stream; }
+    if (route.cam === 'synthetic') {
+      // Lift-Szene (Hochformat); «Kamera wechseln» schaltet in Tests auf das einfache Testbild im Querformat.
+      synthetic = route.scene === 'lift' && !portrait ? (await import('../wl/scene.js')).createLiftScene() : openSyntheticCamera({ portrait: route.scene === 'lift' ? false : portrait });
+      hooks.control = synthetic.control; return synthetic.stream;
+    }
     return openCamera(facing);
   }
 

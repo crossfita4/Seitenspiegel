@@ -4,7 +4,7 @@
 // Das ist unempfindlich gegen drehende Scheiben und ihre Beschriftung.
 // Alle Funktionen arbeiten auf Graustufen (Uint8Array, Breite w, Hoehe h).
 
-export const R_MIN_FRAC = 0.035; // kleinster und groesster Scheibenradius
+export const R_MIN_FRAC = 0.025; // kleinster und groesster Scheibenradius
 export const R_MAX_FRAC = 0.14;  // als Anteil der Bildhoehe
 const EDGE_THR = 40;             // Mindeststaerke einer Kante (Sobel auf 8 Bit)
 const BINOMIAL = [1, 4, 6, 4, 1];
@@ -100,17 +100,37 @@ function best(v, radii) {
 
 function range(a, b, step) { const out = []; for (let v = a; v <= b + 1e-9; v += step) out.push(v); return out; }
 
+// Hantelscheiben haben oft einen deutlichen inneren Ring (Stahlkern, Farbring).
+// Liegt um den gefundenen Kreis ein groesserer mit derselben Mitte und
+// vergleichbarer Staerke, ist dieser der Scheibenrand und damit der Massstab.
+export const OUTER_MIN = 0.6; // Anteil der Staerke des inneren Kreises
+function preferOuter(gray, w, h, c) {
+  let cur = c;
+  for (let k = 0; k < 2; k++) {
+    const lo = cur.r * 1.25, hi = Math.min(R_MAX_FRAC * h, cur.r * 3.2);
+    if (hi <= lo) break;
+    const radii = range(lo, hi, 1), reach = Math.max(4, cur.r * 0.4); // der innere Ring sitzt oft nicht genau mittig (Hantelhuelse, Blickwinkel)
+    const v = vote(gray, w, h, { x0: cur.x - reach, y0: cur.y - reach, x1: cur.x + reach, y1: cur.y + reach }, radii);
+    const o = v ? best(v, radii) : null;
+    if (!o || o.score < OUTER_MIN * cur.score) break;
+    cur = o;
+  }
+  return cur;
+}
+
 // Kreis in der Naehe eines Tipps suchen (Scheibe antippen).
 export function fitCircleAt(gray, w, h, x, y, { reach = Math.max(12, 0.05 * h) } = {}) {
   const radii = range(Math.max(4, R_MIN_FRAC * h), R_MAX_FRAC * h, 1);
   const v = vote(gray, w, h, { x0: x - reach, y0: y - reach, x1: x + reach, y1: y + reach }, radii);
-  return v ? best(v, radii) : null;
+  const c = v ? best(v, radii) : null;
+  return c ? preferOuter(gray, w, h, c) : null;
 }
 
 // Kreis mit bekanntem Radius in der Naehe einer erwarteten Lage suchen (Verfolgen).
-export function findCircleNear(gray, w, h, { x, y, r, reach, tol = 0.08 }) {
-  const radii = range(r * (1 - tol), r * (1 + tol), 0.5);
-  const v = vote(gray, w, h, { x0: x - reach, y0: y - reach, x1: x + reach, y1: y + reach }, radii);
+// reachY: eigenes Suchfeld in der Hoehe (z. B. ein senkrechter Streifen); step: Abstand der Radien.
+export function findCircleNear(gray, w, h, { x, y, r, reach, reachY = reach, tol = 0.08, step = 0.5 }) {
+  const radii = range(r * (1 - tol), r * (1 + tol), step);
+  const v = vote(gray, w, h, { x0: x - reach, y0: y - reachY, x1: x + reach, y1: y + reachY }, radii);
   return v ? best(v, radii) : null;
 }
 

@@ -55,3 +55,28 @@ test('Tipp ins Leere findet nichts Brauchbares', () => {
   const onPlate = fitCircleAt(makeFrame(W, H, { plate }), W, H, plate.x, plate.y);
   assert.ok(!c || c.score < 0.5 * onPlate.score);
 });
+
+// Dunkle Kreisflaeche in ein Bild malen (z. B. Stahlkern einer Scheibe).
+function paintDisc(g, w, h, cx, cy, r, v) {
+  for (let y = Math.max(0, Math.floor(cy - r - 1)); y <= Math.min(h - 1, Math.ceil(cy + r + 1)); y++) for (let x = Math.max(0, Math.floor(cx - r - 1)); x <= Math.min(w - 1, Math.ceil(cx + r + 1)); x++) {
+    const c = Math.min(1, Math.max(0, r + 0.5 - Math.hypot(x - cx, y - cy)));
+    if (c > 0) g[y * w + x] = Math.round(g[y * w + x] * (1 - c) + v * c);
+  }
+  return g;
+}
+test('Scheibe mit kräftigem innerem Ring: angelegt wird der Scheibenrand', () => {
+  const W = 360, H = 640, plate = { x: 111, y: 388, r: 30 };
+  // innerer Kreis mit halbem Radius, 5 Pixel neben der Mitte (wie Hantelhülse und Stahlkern von der Seite)
+  const g = paintDisc(makeFrame(W, H, { plate, clutter: true }), W, H, plate.x - 1, plate.y + 5, 15.5, 25);
+  for (const [dx, dy] of [[0, 0], [2, 6], [-8, 4], [10, -9]]) {
+    const c = fitCircleAt(g, W, H, plate.x + dx, plate.y + dy);
+    assert.ok(Math.abs(c.r - plate.r) <= 1.5 && Math.hypot(c.x - plate.x, c.y - plate.y) <= 2, `Tipp ${dx},${dy}: Radius ${c.r.toFixed(1)}, Mitte ${c.x.toFixed(1)},${c.y.toFixed(1)}`);
+  }
+  const s = suggestCircles(g, W, H);
+  assert.ok(s.length >= 1 && Math.abs(s[0].r - plate.r) <= 1.5, `Vorschlag mit Radius ${s[0] && s[0].r.toFixed(1)}`);
+});
+test('Kleine Scheibe (Durchmesser 5,6 % der Bildhöhe) wird angelegt', () => {
+  const W = 360, H = 640, plate = { x: 150, y: 420, r: 18 };
+  const c = fitCircleAt(makeFrame(W, H, { plate }), W, H, plate.x + 3, plate.y - 2);
+  assert.ok(Math.abs(c.r - plate.r) <= 1 && Math.hypot(c.x - plate.x, c.y - plate.y) <= 1.5, `Radius ${c.r.toFixed(1)}`);
+});
