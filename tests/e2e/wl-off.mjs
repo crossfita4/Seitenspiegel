@@ -1,0 +1,43 @@
+// Aufgabe 10 / REQ-015: Ausgeschaltet ändert die Weightlifting-Analyse nichts an der App.
+import { setup, check, finish, sleep } from './helpers.mjs';
+import { pairUp } from './live.mjs';
+import { waitPhase } from './wl-helpers.mjs';
+const t = await setup();
+const loaded = (p) => p.evaluate(() => performance.getEntriesByType('resource').map((r) => new URL(r.name).pathname).filter((n) => /\/js\/wl\/|wl-panel|views\/settings/.test(n)));
+const { player, recorder } = await pairUp(t, '?signal=local&cam=synthetic');
+await player.waitForFunction(() => window.__ssp.view === 'stage' && window.__ssp.state === 'verbunden' && window.__ssp.video.videoWidth > 0, null, { timeout: 15000 });
+await player.bringToFront();
+await sleep(2500);
+check('Standard ist «aus»: Auf dem Gerät ist nichts dazu gespeichert', (await player.evaluate(() => localStorage.getItem('seitenspiegel.wl'))) === null);
+check('Wiedergabegerät lädt keine Datei der Analyse', (await loaded(player)).length === 0, (await loaded(player)).join(', '));
+check('Aufnahmegerät lädt keine Datei der Analyse', (await loaded(recorder)).length === 0, (await loaded(recorder)).join(', '));
+check('Keine Ebenen und kein Feld der Analyse im Bild', (await player.evaluate(() => document.querySelectorAll('.wl-panel, .wl-mark, .wl-path').length)) === 0 && (await player.evaluate(() => window.__ssp.wl === undefined)));
+await player.mouse.move(600, 300);
+await player.locator('[data-act="review"]').click();
+await sleep(300);
+const shown = await player.evaluate(() => [...document.querySelectorAll('.controls button')].filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()));
+check('Rückblick zeigt dieselben Schaltflächen wie bisher, ohne «Hantelbahn»', !shown.includes('Hantelbahn') && ['Zeichnen', 'Auf Handy speichern', 'Zurück zu Live'].every((n) => shown.includes(n)), shown.join(' | '));
+const box = await player.evaluate(() => { const b = document.querySelector('.media').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
+check('Das Bild füllt wie bisher die ganze Fläche', box[0] === 0 && box[1] === 0 && box[2] === 1280 && box[3] === 720, box.join(' '));
+
+// Einschalten in der Sitzung, Feld öffnen, wieder ausschalten
+await player.locator('[data-act="settings"]').click();
+await player.locator('[data-dialog="settings"] .switch').click();
+await player.waitForSelector('[data-dialog="hints"]');
+await player.locator('[data-act="hints-ok"]').click();
+await player.locator('[data-act="settings-close"]').click();
+await player.waitForFunction(() => window.__ssp.wl, null, { timeout: 8000 });
+check('Erst nach dem Einschalten werden die Dateien der Analyse geladen', (await loaded(player)).some((n) => n.endsWith('/js/views/wl-panel.js')) && (await loaded(player)).some((n) => n.endsWith('/js/wl/circle.js')));
+await player.locator('[data-act="wl"]').click();
+await waitPhase(player, 'suggest');
+check('Eingeschaltet: «Hantelbahn» öffnet das Analysefeld', await player.locator('.wl-panel').isVisible());
+await player.locator('[data-act="settings"]').click();
+await player.locator('[data-dialog="settings"] .switch').click();
+await player.locator('[data-act="settings-close"]').click();
+await sleep(300);
+const b2 = await player.evaluate(() => { const b = document.querySelector('.media').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
+check('Ausschalten schliesst das Feld und nimmt «Hantelbahn» weg', !(await player.locator('.wl-panel').isVisible()) && !(await player.locator('[data-act="wl"]').isVisible()) && (await player.evaluate(() => document.querySelectorAll('.wl-mark circle, .wl-path line').length)) === 0 && b2[2] === 1280 && b2[3] === 720);
+check('Der Rückblick läuft weiter wie zuvor', (await player.evaluate(() => window.__ssp.mode)) === 'review');
+check('keine Fehler in der Konsole', t.logs.length === 0, t.logs.join(' | '));
+await t.close();
+finish();

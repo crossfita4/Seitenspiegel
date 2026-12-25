@@ -137,6 +137,17 @@ await waitPhase(player, 'result');
 r = await result(player);
 check('Weniger als 20 cm Hub: «Kein Lift erkannt», keine Messwerte', r.flags.noLift && r.metrics === null && /Kein Lift erkannt/.test(await player.evaluate(() => window.__ssp.wl.notice)) && /^–/.test(await tile('height')) && /^–/.test(await tile('vmax')));
 check('Die Bahn wird trotzdem gezeigt; Grenzen lassen sich von Hand setzen', (await player.evaluate(() => document.querySelectorAll('.wl-path .bar-path line').length)) > 20 && (await player.locator('[data-act="wl-from"]').isVisible()));
+// --- Unplausibel schnell (7,5 m/s): als unsicher gekennzeichnet ---
+await exitReview(player);
+await sleep(6500 + 1200 + 500); // Halten und Ablassen des kleinen Hubs abwarten
+await lift(recorder, { hub: 2.4, dur: 0.6, dev: 0, hold: 6 });
+await openReview(player);
+await player.locator('[data-act="wl"]').click();
+await player.waitForFunction(() => ['result', 'failed'].includes(window.__ssp.wl.phase), null, { timeout: 30000 });
+r = await result(player);
+const ph = await player.evaluate(() => window.__ssp.wl.phase);
+check('Mehr als 6 m/s: Lift als unsicher gekennzeichnet, nicht als Tatsache gezeigt', ph === 'result' && r.flags.implausible && /Unsichere Messung/.test(await player.evaluate(() => window.__ssp.wl.notice)) && (await player.evaluate(() => document.querySelector('.wl-tiles').classList.contains('unsure') && getComputedStyle(document.querySelector('.wl-tile .k'), '::after').content.includes('unsicher'))) && / \?$/.test(await player.locator('.wl-list tr[data-lift] td').first().textContent()), ph === 'result' ? `v max ${r.metrics ? r.metrics.vMax.toFixed(1) : '–'} m/s` : await player.evaluate(() => window.__ssp.wl.fail));
+
 check('keine Fehler in der Konsole', t.logs.length === 0, t.logs.join(' | '));
 await t.close();
 

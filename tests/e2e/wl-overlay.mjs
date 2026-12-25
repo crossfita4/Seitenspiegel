@@ -78,6 +78,15 @@ await player.setViewportSize({ width: 1280, height: 720 });
 await sleep(300);
 await player.locator('[data-act="wl-color"]').click();
 
+// Zeichnen zusätzlich zur Bahn (REQ-015)
+await player.locator('[data-bar="review"] [data-act="draw"]').click();
+const m1 = await toScreen(player, 0.6, 0.3), m2 = await toScreen(player, 0.9, 0.7);
+await player.mouse.click(m1.x, m1.y); await player.mouse.click(m2.x, m2.y);
+d = await dom();
+check('Linien lassen sich zusätzlich zur Bahn zeichnen', (await player.evaluate(() => window.__ssp.draw.count)) === 1 && d.segs > 20 && d.plumb === 2);
+await player.locator('[data-act="draw-done"]').click();
+await player.evaluate(() => window.__ssp.draw.clear && window.__ssp.draw.clear());
+
 // Schliessen, wieder öffnen, Rückblick verlassen
 let n0 = await player.evaluate(() => window.__ssp.wl.phases.length);
 await player.locator('[data-act="wl-close"]').click();

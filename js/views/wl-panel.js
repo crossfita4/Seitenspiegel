@@ -171,10 +171,10 @@ export function createWlPanel({ stage, media, canvas, delay, controls, hooks, me
     const notes = [];
     if (a.flags.noLift) notes.push('Kein Lift erkannt (weniger als 20 cm Hub). Die Bahn wird gezeigt; setze Beginn und Ende von Hand.');
     if (lost > 0) notes.push('Scheibe zeitweise nicht gefunden: Dort hat die Bahn eine Lücke.');
-    if (a.flags.implausible) notes.push('Unsichere Messung: Die berechnete Geschwindigkeit ist unplausibel hoch.');
+    if (a.flags.implausible) notes.push('Unsichere Messung: Die berechnete Geschwindigkeit ist unplausibel hoch (über 6 m/s). Prüfe den Scheibendurchmesser und die Markierung.');
     if (result.kind === 'frames') notes.push('Dieser Browser liefert weniger Bilder pro Sekunde: geringere Genauigkeit.');
     say(notes.join(' '));
-    if (a.metrics) history.add({ id: result.reviewId, time: result.time, barKg: settings.barKg, m: a.metrics });
+    if (a.metrics) history.add({ id: result.reviewId, time: result.time, barKg: settings.barKg, m: a.metrics, unsure: !!a.flags.implausible });
     paintResult();
   }
 
@@ -188,6 +188,7 @@ export function createWlPanel({ stage, media, canvas, delay, controls, hooks, me
     const a = result.analysis, m = a.metrics;
     weight.value = settings.barKg == null ? '' : String(settings.barKg).replace('.', ',');
     clear(tiles);
+    tiles.classList.toggle('unsure', !!a.flags.implausible); // unplausible Werte nicht als Tatsache zeigen
     const need = settings.barKg == null;
     tiles.append(
       tile('height', 'Höhe', m ? num(m.maxHeightCm) : '–', 'cm', m ? m.at.maxHeight : null),
@@ -239,7 +240,7 @@ export function createWlPanel({ stage, media, canvas, delay, controls, hooks, me
     const table = h('table', { class: 'wl-table' }, h('tr', {}, ...['Zeit', 'kg', 'Höhe cm', '← / → cm', 'v max m/s', 'P max W', ''].map((t) => h('th', {}, t))));
     for (const e of items) {
       table.append(h('tr', { 'data-lift': e.id },
-        h('td', {}, clock(e.time)), h('td', {}, e.barKg == null ? '–' : num(e.barKg, e.barKg % 1 ? 1 : 0)), h('td', {}, num(e.m.maxHeightCm)),
+        h('td', {}, clock(e.time) + (e.unsure ? ' ?' : '')), h('td', {}, e.barKg == null ? '–' : num(e.barKg, e.barKg % 1 ? 1 : 0)), h('td', {}, num(e.m.maxHeightCm)),
         h('td', {}, `${num(e.m.devLeftCm, 1)} / ${num(e.m.devRightCm, 1)}`), h('td', {}, num(e.m.vMax, 2)), h('td', {}, e.m.pMax == null ? '–' : num(e.m.pMax)),
         h('td', {}, h('button', { class: 'link', 'data-act': 'wl-del', 'aria-label': 'Eintrag löschen', onclick: () => { history.remove(e.id); paintList(); } }, '✕'))));
     }

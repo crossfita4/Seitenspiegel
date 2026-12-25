@@ -44,3 +44,11 @@ Rechenzeit in Node: rund 4 ms je Bild einschliesslich Dekodieren, Vorschlag rund
 - Das über WLAN übertragene, komprimierte Bild.
 - Andere Gyms, dunkle Scheiben vor dunklem Hintergrund, Scheiben im Ständer direkt hinter der Hantel.
 - Zahlenvergleich mit WL Analysis: Zeitlupenfaktor, Hantelgewicht und Scheibendurchmesser des Beispiels sind nicht bekannt.
+
+## Nachtrag aus der Umsetzung
+
+- **Innerer Ring:** Im Beispielvideo ist der innere Kreis der Scheibe (Stahlkern, halber Radius, 5 Pixel neben der Mitte) kräftiger als der Rand. Seit auch kleinere Scheiben gesucht werden (ab 5 % der Bildhöhe), würde ohne Gegenmassnahme der innere Kreis gewählt und der Massstab wäre fast doppelt so gross. `fitCircleAt` sucht deshalb nach einem grösseren Kreis um dieselbe Mitte und nimmt ihn, wenn er mindestens 60 % der Stärke hat. Beispielvideo danach: Durchmesser 120 Pixel, Abstand zur grünen Bahn von WL Analysis im Mittel 0,8 Pixel, grösster 4,5.
+- **Wiederfinden:** Nach fünf Bildern ohne Treffer sucht die Verfolgung in einem senkrechten Streifen (± 3,5 Radien) über die ganze Bildhöhe, mit strengerer Schwelle. Das fängt die fallen gelassene Hantel wieder ein, ohne auf andere runde Dinge im Raum zu springen. Dieselbe Suche findet die gemerkte Markierung beim nächsten Lift.
+- **Zeitstempel:** Die Angaben von `requestVideoFrameCallback` gehören in rund 2 % der Fälle zum Bild davor, oder dasselbe Bild kommt zweimal. In der Testszene ergab das vereinzelt 8 % zu hohe Geschwindigkeit und bis 28 % zu hohe Leistung. Der Zeitstempel wird deshalb vom Bild selbst genommen (`new VideoFrame(video).timestamp`), doppelte Bilder werden ausgelassen. 36 Lifts danach: v max 1,94 bis 2,00 m/s (wahr 2,00), Kraft 891 bis 924 N (wahr 917), Leistung 1322 bis 1431 W (wahr 1390), Höhe 119,7 bis 122,2 cm (wahr 120).
+- **Überbrückte Punkte** zählen in der Rechnung nicht als Messung; ihre gerade Verbindung ergab an den Enden einen Knick und bis 20 % zu hohe Kraft.
+- **Massstab:** Der Radius ist der Median über alle Bilder mit Treffer. Bei tiefer Übertragungsauflösung (480 Zeilen) liegt die Kante der Scheibe rund einen halben Pixel weiter innen; das macht die Höhe bis 2 % zu gross.

@@ -184,6 +184,8 @@ button.wl-tile:hover { border-color: var(--accent); }
 .wl-tile .v small { font-size: 15px; font-weight: 500; color: var(--muted); }
 .wl-tile[data-tile="dev"] { grid-column: span 2; }
 .wl-need { grid-column: 1 / -1; }
+.wl-tiles.unsure .wl-tile .v { opacity: .5; }
+.wl-tiles.unsure .wl-tile .k::after { content: ' · unsicher'; color: var(--warn); }
 .field.wide { width: 100%; text-align: left; font-size: 17px; }
 .wl-chart-box { position: relative; max-width: 560px; }
 .wl-chart { width: 100%; height: auto; display: block; background: var(--panel); border-radius: 12px; cursor: crosshair; touch-action: none; }
