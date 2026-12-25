@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fitCircleAt } from '../../js/wl/circle.js';
+import { createTracker, bridgeGaps, lostRatio } from '../../js/wl/tracker.js';
+import { makeFrame } from './wl-helpers.mjs';
+
+const W = 360, H = 640, R = 29, FPS = 30;
+// Bekannte Bahn: Ruhe, Zug nach oben mit leichtem S, Ruhe oben. Spitze rund 9 Pixel je Bild.
+function truth(i) {
+  const u = Math.min(1, Math.max(0, (i - 20) / 34));
+  const s = u * u * u * (10 - 15 * u + 6 * u * u);
+  return { x: 110 + 9 * Math.sin(2 * Math.PI * u) * (1 - u), y: 520 - 160 * s, r: R, angle: i * 0.21 };
+}
+function run({ cover = () => null, frames = 90, blur = false } = {}) {
+  const first = truth(0);
+  const start = fitCircleAt(makeFrame(W, H, { plate: first }), W, H, first.x + 6, first.y - 5);
+  const tr = createTracker(start), out = [{ t: 0, x: start.x, y: start.y, ok: true }];
+  for (let i = 1; i < frames; i++) {
+    const p = truth(i), v = truth(i).y - truth(i - 1).y;
+    const s = tr.step(makeFrame(W, H, { plate: p, seed: i, cover: cover(i, p), blurY: blur ? Math.abs(v) * 0.5 : 0 }), W, H);
+    out.push({ t: (i * 1000) / FPS, x: s.x, y: s.y, ok: s.ok });
+  }
+  return out;
+}
+const errors = (out) => out.map((s, i) => (s.ok ? Math.hypot(s.x - truth(i).x, s.y - truth(i).y) : null));
+
+test('Verfolgung über eine bekannte Bahn: im Mittel höchstens 1 Pixel daneben', () => {
+  const out = run(), e = errors(out);
+  assert.ok(out.every((s) => s.ok), 'nie verloren');
+  const mean = e.reduce((a, b) => a + b, 0) / e.length;
+  assert.ok(mean <= 1 && Math.max(...e) <= 2.5, `Mittel ${mean.toFixed(2)}, grösste ${Math.max(...e).toFixed(2)}`);
+});
+test('Verfolgung hält auch bei Bewegungsunschärfe', () => {
+  const out = run({ blur: true }), e = errors(out).filter((v) => v !== null);
+  assert.ok(lostRatio(out) <= 0.05, `verloren ${(lostRatio(out) * 100).toFixed(0)} %`);
+  assert.ok(Math.max(...e) <= 4, `grösste Abweichung ${Math.max(...e).toFixed(2)}`);
+});
+test('0,2 s verdeckt: Scheibe wird wiedergefunden, Lücke überbrückt', () => {
+  const hide = (i, p) => (i >= 40 && i < 46 ? { x0: p.x - 45, y0: p.y - 45, x1: p.x + 45, y1: p.y + 45 } : null);
+  const out = run({ cover: hide });
+  assert.ok(out.slice(40, 46).every((s) => !s.ok), 'während der Verdeckung nicht geraten');
+  assert.ok(out.slice(47).every((s) => s.ok), 'danach wiedergefunden');
+  bridgeGaps(out);
+  assert.ok(out.every((s) => s.ok) && out[42].bridged === true);
+  const e = errors(out);
+  assert.ok(Math.max(...e.slice(47)) <= 2.5, 'nach der Lücke wieder genau');
+});
+test('1,5 s verdeckt: als verloren gemeldet, Lücke bleibt', () => {
+  const hide = (i, p) => (i >= 25 && i < 70 ? { x0: 0, y0: p.y - 60, x1: W, y1: p.y + 60, v: 60 } : null);
+  const out = run({ cover: hide });
+  assert.ok(out.slice(27, 68).every((s) => !s.ok), 'keine geratenen Punkte');
+  bridgeGaps(out);
+  assert.ok(out.slice(30, 60).every((s) => !s.ok), 'lange Lücke wird nicht überbrückt');
+  assert.ok(lostRatio(out) > 0.4);
+});
+test('Lücken am Rand werden nicht überbrückt', () => {
+  const s = [{ t: 0, ok: false }, { t: 33, x: 1, y: 1, ok: true }, { t: 66, ok: false }, { t: 99, x: 3, y: 5, ok: true }, { t: 132, ok: false }];
+  bridgeGaps(s);
+  assert.deepEqual(s.map((v) => v.ok), [false, true, true, true, false]);
+  assert.deepEqual([s[2].x, s[2].y], [2, 3]);
+});
