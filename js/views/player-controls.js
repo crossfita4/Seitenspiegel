@@ -49,6 +49,9 @@ export function createControls({ stage, delay, draw, setDelay, rec, onEnd }) {
   const timeLabel = h('div', { class: 'value', 'data-time': '' });
   const drawBtn2 = btn('draw', 'Zeichnen', () => toggleDraw());
   const saveBtn = btn('save-held', 'Auf Handy speichern', () => rec.saveHeld(), 'primary');
+  let wlToggle = null;
+  const wlBtn = btn('wl', 'Hantelbahn', () => wlToggle && wlToggle());
+  wlBtn.hidden = true;
   slider.addEventListener('input', () => {
     sliding = true;
     const r = delay.reviewState();
@@ -57,7 +60,7 @@ export function createControls({ stage, delay, draw, setDelay, rec, onEnd }) {
     requestAnimationFrame(() => { if (seekQueued !== null) { delay.seekTo(seekQueued); seekQueued = null; } });
   });
   slider.addEventListener('change', () => { sliding = false; });
-  const reviewBar = h('div', { class: 'bar-row', 'data-bar': 'review', hidden: true }, grp(playBtn, prevBtn, nextBtn), grp(...speedBtns), h('div', { class: 'grp wide' }, slider, timeLabel), grp(drawBtn2, saveBtn, backBtn));
+  const reviewBar = h('div', { class: 'bar-row', 'data-bar': 'review', hidden: true }, grp(playBtn, prevBtn, nextBtn), grp(...speedBtns), h('div', { class: 'grp wide' }, slider, timeLabel), grp(wlBtn, drawBtn2, saveBtn, backBtn));
 
   // --- Zeichnen ---
   const lineBtn = btn('tool-line', 'Linie', () => draw.setTool('line'));
@@ -102,6 +105,7 @@ export function createControls({ stage, delay, draw, setDelay, rec, onEnd }) {
   const onKey = (e) => {
     wake();
     if (delay.mode !== 'review' || e.target === slider) return;
+    if (e.target && e.target.closest && e.target.closest('input, select, textarea')) return; // Tippen in Feldern steuert den Rückblick nicht
     if (e.key === ' ') { e.preventDefault(); delay.toggle(); }
     else if (e.key === 'ArrowLeft') delay.step(-1);
     else if (e.key === 'ArrowRight') delay.step(1);
@@ -142,6 +146,12 @@ export function createControls({ stage, delay, draw, setDelay, rec, onEnd }) {
 
   return {
     el, update, toast,
+    // Weightlifting-Analyse ein- oder ausblenden; active markiert das offene Analysefeld.
+    setWl({ enabled, onToggle, active }) {
+      if (enabled !== undefined) wlBtn.hidden = !enabled;
+      if (onToggle) wlToggle = onToggle;
+      if (active !== undefined) wlBtn.classList.toggle('on', active);
+    },
     setRecState(state) {
       const was = !!(recState && recState.recording);
       recState = state;

@@ -132,3 +132,88 @@ p { margin: 0; }
 .clip .btn { min-height: 46px; padding: 0 14px; font-size: 16px; }
 .clip-viewer video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
 .link.left { align-self: flex-start; padding-left: 0; }
+
+/* --- Weightlifting-Analyse: Schalter, Dialoge --- */
+.media { position: absolute; inset: 0; }
+.hud-left { display: flex; gap: 10px; align-items: center; }
+.gear { pointer-events: auto; width: 46px; height: 46px; border-radius: 50%; background: rgba(0,0,0,.62); font-size: 24px; line-height: 1; }
+.switch { display: flex; gap: 14px; align-items: flex-start; text-align: left; cursor: pointer; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.switch input { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 54px; height: 32px; border-radius: 999px; background: #3b444c; position: relative; margin: 2px 0 0; cursor: pointer; transition: background .15s; }
+.switch input::after { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { transform: translateX(22px); }
+.switch span { display: flex; flex-direction: column; gap: 2px; font-weight: 600; font-size: 18px; }
+.switch small, .setting small { color: var(--muted); font-weight: 400; font-size: 15px; display: block; }
+.dialog { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.6); }
+.dialog-box { width: min(100%, 560px); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 18px; padding: 24px; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); text-align: left; }
+.hints { margin: 0; padding-left: 1.2em; display: grid; gap: 10px; font-size: 18px; }
+.settings-rows { display: grid; gap: 14px; }
+.setting { display: flex; gap: 14px; align-items: center; justify-content: space-between; font-weight: 600; font-size: 18px; }
+.with-unit { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 400; }
+.field { width: 5.2em; font: inherit; font-size: 20px; text-align: right; padding: 10px 12px; border-radius: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+
+/* --- Weightlifting-Analyse: Analysefeld, Markierung, Bahn, Kurve --- */
+.stage { --wl-w: min(40vw, 460px); }
+.wl-panel { position: absolute; z-index: 6; top: 0; right: 0; bottom: 0; width: var(--wl-w); overflow: auto; display: flex; flex-direction: column; gap: 14px;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) 14px; background: var(--bg); border-left: 1px solid var(--line); text-align: left; }
+.stage.wl-open .media, .stage.wl-open .controls, .stage.wl-open .hud, .stage.wl-open .center-note { right: var(--wl-w); }
+.stage.wl-open .media { bottom: var(--wl-bar, 0px); }
+.stage.wl-open .controls { background: var(--bg); }
+/* Die grosse Anzeige «STANDBILD» wuerde die Hantel ueber Kopf verdecken: im Analysefeld klein halten. */
+.stage.wl-open .badge[data-mode="review"] { font-size: 18px; padding: 6px 12px; border-radius: 10px; }
+@media (orientation: portrait) {
+  .wl-panel { top: auto; left: 0; width: auto; height: 46%; border-left: 0; border-top: 1px solid var(--line); }
+  .stage.wl-open .media, .stage.wl-open .controls, .stage.wl-open .hud, .stage.wl-open .center-note { right: 0; }
+  .stage.wl-open .controls { bottom: 46%; }
+  .stage.wl-open .media { bottom: calc(46% + var(--wl-bar, 0px)); }
+}
+.wl-panel h2 { font-size: 24px; }
+.wl-panel h3 { font-size: 18px; margin: 6px 0 0; }
+.wl-panel .btn { min-height: 48px; padding: 0 14px; font-size: 16px; }
+.wl-box { display: flex; flex-direction: column; gap: 12px; }
+.row.left { justify-content: flex-start; }
+.wl-notice { padding: 10px 12px; border-radius: 12px; background: #2a2214; border: 1px solid #5a4520; color: #ffe2b3; font-size: 16px; }
+.wl-progress { height: 10px; border-radius: 999px; background: var(--panel); overflow: hidden; }
+.wl-progress > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+.wl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.wl-tile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font: inherit; }
+button.wl-tile { cursor: pointer; }
+button.wl-tile:hover { border-color: var(--accent); }
+.wl-tile .k { color: var(--muted); font-size: 14px; }
+.wl-tile .v { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.wl-tile .v small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.wl-tile[data-tile="dev"] { grid-column: span 2; }
+.wl-need { grid-column: 1 / -1; }
+.field.wide { width: 100%; text-align: left; font-size: 17px; }
+.wl-chart-box { position: relative; max-width: 560px; }
+.wl-chart { width: 100%; height: auto; display: block; background: var(--panel); border-radius: 12px; cursor: crosshair; touch-action: none; }
+.wl-chart .grid { stroke: #2a3138; stroke-width: 1; }
+.wl-chart .grid.zero { stroke: #55616b; }
+.wl-chart .axis { fill: #9aa5ad; font: 11px system-ui, sans-serif; }
+.wl-chart .line { fill: none; stroke: #6aabf1; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.wl-chart .band { fill: rgba(255,255,255,.06); }
+.wl-chart .cursor { stroke: #f3f5f6; stroke-width: 1.5; }
+.wl-chart .cursor-dot { fill: #6aabf1; stroke: #15191d; stroke-width: 2; }
+.wl-chart .hover { stroke: #9aa5ad; stroke-width: 1; stroke-dasharray: 3 3; }
+.wl-tip { position: absolute; top: 6px; padding: 4px 8px; border-radius: 8px; background: rgba(0,0,0,.85); color: var(--text); font-size: 14px; pointer-events: none; white-space: nowrap; }
+.wl-details summary { color: var(--muted); font-size: 14px; cursor: pointer; padding: 6px 0; }
+.wl-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.wl-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px 4px 0; }
+.wl-table td { padding: 5px 6px 5px 0; border-top: 1px solid var(--line); }
+.wl-legend { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.wl-legend i { flex: 1; height: 10px; border-radius: 999px; max-width: 180px; }
+.wl-mark, .wl-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; }
+.wl-path { z-index: 2; }
+.wl-mark { z-index: 3; }
+.wl-mark.active { pointer-events: auto; cursor: crosshair; }
+.wl-mark .ring { fill: none; stroke-width: 3; }
+.wl-mark .ring.halo { stroke: rgba(0,0,0,.65); stroke-width: 7; }
+.wl-mark .ring.suggest { stroke: #f0bc75; stroke-dasharray: 8 6; cursor: pointer; pointer-events: stroke; stroke-width: 5; }
+.wl-mark .ring.chosen { stroke: #f0bc75; }
+.wl-mark .cross { stroke: #fff; stroke-width: 2; }
+.wl-mark .handle { fill: rgba(240,188,117,.35); stroke: #fff; stroke-width: 2; cursor: grab; pointer-events: auto; }
+.wl-path .plumb { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 8 8; }
+.wl-path .plumb.halo { stroke: rgba(0,0,0,.55); stroke-width: 4; stroke-dasharray: none; }
+.wl-path .halo line { stroke: rgba(0,0,0,.65); stroke-width: 8; stroke-linecap: round; }
+.wl-path .bar-path line { stroke-width: 4; stroke-linecap: round; }
+.wl-path .now { fill: #fff; stroke: #6aabf1; stroke-width: 4; }

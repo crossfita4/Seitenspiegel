@@ -15,12 +15,13 @@ import { renderPair, renderPairBusy, renderPairError } from './player-pair.js';
 import { waitBrightness } from '../probe.js';
 
 const DELAY_KEY = 'seitenspiegel.delay';
+function wlEnabled() { try { return JSON.parse(localStorage.getItem('seitenspiegel.wl') || '{}').enabled === true; } catch (_) { return false; } }
 function loadDelay() { try { return clampDelay(localStorage.getItem(DELAY_KEY)); } catch (_) { return 0; } }
 function saveDelay(s) { try { localStorage.setItem(DELAY_KEY, String(s)); } catch (_) {} }
 
 export function mountPlayer(root, route, { goHome }) {
   const wake = createWakeLock();
-  let session = null, signal = null, link = null, delay = null, status = null, controls = null, draw = null, ackTimer = 0;
+  let session = null, signal = null, link = null, delay = null, status = null, controls = null, draw = null, wl = null, ackTimer = 0;
   let expiry = 0, fillTimer = 0, disposed = false, stageEls = null;
   const hooks = (window.__ssp = { role: 'player', view: 'start', state: '', wake, ended: null });
 
@@ -114,7 +115,9 @@ export function mountPlayer(root, route, { goHome }) {
     const pill = h('div', { class: 'pill', role: 'status' });
     const badge = h('div', { class: 'badge', 'data-badge': '' });
     const note = h('div', { class: 'center-note', hidden: true }, h('div', {}));
-    const stage = h('section', { class: 'stage', 'data-view': 'stage' }, video, canvas, h('div', { class: 'hud' }, pill, badge), note);
+    const media = h('div', { class: 'media' }, video, canvas); // Bildflaeche; Zeichnungen und Hantelbahn liegen darin
+    const gear = h('button', { class: 'gear', 'data-act': 'settings', 'aria-label': 'Einstellungen', onclick: openSettingsDialog }, '⚙');
+    const stage = h('section', { class: 'stage', 'data-view': 'stage' }, media, h('div', { class: 'hud' }, h('div', { class: 'hud-left' }, pill, gear), badge), note);
     stageEls = { video, canvas, note, badge };
     let stuck = false;
     const paintNote = () => {
@@ -131,7 +134,7 @@ export function mountPlayer(root, route, { goHome }) {
     status = createStatus(pill, { onStuck: () => { stuck = true; paintNote(); }, onUnstuck: () => { stuck = false; paintNote(); } });
     const visible = () => (canvas.hidden ? video : canvas);
     const mediaSize = () => { const el = visible(); return { w: el.videoWidth || el.width, h: el.videoHeight || el.height }; };
-    draw = createDrawLayer({ host: stage, getMediaSize: mediaSize, onChange: () => { if (controls) controls.update(); } });
+    draw = createDrawLayer({ host: media, getMediaSize: mediaSize, onChange: () => { if (controls) controls.update(); } });
     const paintBadge = () => {
       const st = delay.state();
       let text = delayLabel(st.seconds);
@@ -141,7 +144,7 @@ export function mountPlayer(root, route, { goHome }) {
       badge.dataset.mode = st.mode;
       hooks.mode = st.mode;
     };
-    delay = createDelay({ video, canvas, onChange: () => { paintBadge(); if (controls) controls.update(); draw.refresh(); paintNote(); } });
+    delay = createDelay({ video, canvas, force: route.engine === 'frames' ? 'frames' : null, onChange: () => { paintBadge(); if (controls) controls.update(); draw.refresh(); paintNote(); if (wl) wl.onDelayChange(); } });
     const applyDelay = (sec) => {
       const s = delay.setDelay(sec);
       saveDelay(s);
@@ -151,6 +154,23 @@ export function mountPlayer(root, route, { goHome }) {
     controls = createControls({ stage, delay, draw, setDelay: applyDelay, rec, onEnd: () => { link.end(); showEnded('Sitzung beendet.'); } });
     stage.append(controls.el);
     video.addEventListener('resize', () => draw.refresh());
+
+    // Weightlifting-Analyse: wird nur geladen, wenn sie eingeschaltet ist.
+    async function applyWl(on) {
+      hooks.wlEnabled = on;
+      if (on && !wl) {
+        const { createWlPanel } = await import('./wl-panel.js');
+        if (!stageEls || wl) return;
+        wl = createWlPanel({ stage, media, video, canvas, delay, controls, hooks, mediaSize });
+      }
+      if (wl) wl.setEnabled(on);
+      controls.setWl({ enabled: on, onToggle: () => wl && wl.toggle() });
+    }
+    async function openSettingsDialog() {
+      const { openSettings } = await import('./settings.js');
+      openSettings(stage, { onChange: (s) => { applyWl(s.enabled); if (wl) wl.onSettings(s); } });
+    }
+    if (wlEnabled()) applyWl(true);
     root.append(stage);
     applyDelay(loadDelay());
     fillTimer = setInterval(paintNote, 250);
@@ -175,6 +195,7 @@ export function mountPlayer(root, route, { goHome }) {
     if (status) status.stop();
     if (delay) delay.stop();
     if (controls) controls.destroy();
+    if (wl) { wl.destroy(); wl = null; }
     if (draw) draw.destroy();
     clearTimeout(ackTimer);
     if (stageEls && stageEls.video) stageEls.video.srcObject = null;
