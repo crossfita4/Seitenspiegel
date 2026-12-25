@@ -8,6 +8,14 @@ export const LOST_BELOW = 0.38;   // Anteil der Ausgangsstaerke
 const REACH_MIN = 10;             // Suchfeld in Pixeln der Analysegroesse
 const REACH_LOST_STEP = 6;
 const REACH_LOST_MAX = 60;
+// Wiederfinden nach laengerem Verlust (z. B. fallen gelassene Hantel, unscharf im Fall):
+// Die Hantel bewegt sich in der Seitenansicht fast nur senkrecht. Deshalb wird in
+// einem senkrechten Streifen um die letzte sichere Lage ueber die ganze Bildhoehe
+// gesucht, mit strengerer Schwelle, damit die Verfolgung nicht auf etwas anderes springt.
+const REACQ_AFTER = 5;            // verlorene Bilder bis zur ersten Streifensuche
+const REACQ_EVERY = 3;
+export const REACQ_BAND = 3.5;    // halbe Streifenbreite in Scheibenradien
+export const REACQ_SCORE = 0.6;   // Anteil der Ausgangsstaerke
 
 export function createTracker({ x, y, r, score }) {
   let cx = x, cy = y, vx = 0, vy = 0, lost = 0;
@@ -22,6 +30,10 @@ export function createTracker({ x, y, r, score }) {
       if (!c || c.score < LOST_BELOW * ref) {
         lost++;
         vx *= 0.7; vy *= 0.7; // ohne Sicht nicht weiterlaufen lassen
+        if (lost >= REACQ_AFTER && (lost - REACQ_AFTER) % REACQ_EVERY === 0) {
+          const g = findCircleNear(gray, w, h, { x: cx, y: h / 2, r: r0, reach: REACQ_BAND * r0, reachY: h / 2, tol: 0.05, step: Math.max(0.5, r0 * 0.025) });
+          if (g && g.score >= REACQ_SCORE * ref) { cx = g.x; cy = g.y; vx = 0; vy = 0; lost = 0; return { x: cx, y: cy, r: g.r, score: g.score, ok: true, reacquired: true }; }
+        }
         return { x: null, y: null, r: r0, score: c ? c.score : 0, ok: false };
       }
       if (lost === 0) { vx = (c.x - cx) / gap; vy = (c.y - cy) / gap; } else { vx = 0; vy = 0; }

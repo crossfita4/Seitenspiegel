@@ -53,6 +53,32 @@ test('1,5 s verdeckt: als verloren gemeldet, Lücke bleibt', () => {
   assert.ok(out.slice(30, 60).every((s) => !s.ok), 'lange Lücke wird nicht überbrückt');
   assert.ok(lostRatio(out) > 0.4);
 });
+// Hantel faellt: 12 Bilder nicht zu sehen, danach ruht sie 190 Pixel tiefer.
+function fall({ dx = 0, decoy = null } = {}) {
+  const top = { x: 110, y: 300, r: R }, floor = { x: 110 + dx, y: 490, r: R };
+  const start = fitCircleAt(makeFrame(W, H, { plate: top }), W, H, top.x + 3, top.y - 2);
+  const tr = createTracker(start), out = [];
+  for (let i = 1; i < 45; i++) {
+    const hidden = i >= 5 && i < 17, p = i < 5 ? top : floor;
+    const s = tr.step(makeFrame(W, H, { plate: hidden ? decoy : { ...p, angle: i * 0.2 }, seed: i }), W, H);
+    out.push({ ...s, i });
+  }
+  return { out, floor };
+}
+test('Nach dem Fallen wird die Scheibe im senkrechten Streifen wiedergefunden', () => {
+  const { out, floor } = fall();
+  assert.ok(out.slice(5, 16).every((s) => !s.ok), 'im Fall keine geratenen Punkte');
+  const back = out.find((s) => s.ok && s.i >= 17);
+  assert.ok(back && back.i <= 23, `wiedergefunden bei Bild ${back ? back.i : '–'}`);
+  const last = out[out.length - 1];
+  assert.ok(last.ok && Math.hypot(last.x - floor.x, last.y - floor.y) <= 1.5, 'danach wieder genau');
+});
+test('Wiederfinden auch bei leichtem seitlichem Versatz, aber nicht ausserhalb des Streifens', () => {
+  const near = fall({ dx: 2 * R });
+  assert.ok(near.out[near.out.length - 1].ok, 'zwei Radien daneben: gefunden');
+  const far = fall({ dx: 6 * R });
+  assert.ok(far.out.slice(5).every((s) => !s.ok), 'sechs Radien daneben: nicht gesprungen');
+});
 test('Lücken am Rand werden nicht überbrückt', () => {
   const s = [{ t: 0, ok: false }, { t: 33, x: 1, y: 1, ok: true }, { t: 66, ok: false }, { t: 99, x: 3, y: 5, ok: true }, { t: 132, ok: false }];
   bridgeGaps(s);
