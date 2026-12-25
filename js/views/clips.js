@@ -1,6 +1,7 @@
 // Liste der Aufnahmen auf diesem Geraet: ansehen, sichern oder teilen, loeschen.
 import { h, clear } from '../dom.js';
 import { listClips, getClip, deleteClip, clipName } from '../rec/store.js';
+import { saveBlob } from '../export.js';
 
 function fmtDate(ms) {
   const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
@@ -8,24 +9,8 @@ function fmtDate(ms) {
 }
 function fmtSize(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; }
 
-const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-// Datei an das Geraet uebergeben. iPhone und iPad: Teilen-Dialog mit «Video
-// sichern» (legt sie in die Fotos). Sonst: Download des Browsers.
-export async function exportClip(rec) {
-  const name = clipName(rec.created, rec.mime);
-  if (IS_IOS) {
-    try {
-      const file = new File([rec.blob], name, { type: rec.mime });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return 'shared'; }
-    } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
-  }
-  const url = URL.createObjectURL(rec.blob);
-  const a = h('a', { href: url, download: name });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return 'downloaded';
-}
+// Datei an das Geraet uebergeben (Teilen-Dialog auf iPhone und iPad, sonst Download).
+export function exportClip(rec) { return saveBlob(rec.blob, clipName(rec.created, rec.mime), rec.mime); }
 
 export function renderClips(root, { onClose, closeLabel = 'Zurück' }) {
   let playerUrl = null;
