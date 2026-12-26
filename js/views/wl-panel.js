@@ -220,7 +220,7 @@ export function createWlPanel({ stage, media, canvas, delay, controls, hooks, me
     const a = result.analysis, sec = a.section;
     let vMax = 0; const speeds = a.series.map((e) => (e ? e.v : 0));
     for (let i = sec.i0; i <= sec.i1; i++) vMax = Math.max(vMax, Math.abs(speeds[i] || 0));
-    overlay.set({ samples: result.samples, section: sec, speeds, vMax, colorBySpeed, visible: showPath });
+    overlay.set({ samples: result.samples, path: a.path, section: sec, speeds, vMax, colorBySpeed, visible: showPath });
     legend.hidden = !(colorBySpeed && showPath);
     clear(legend);
     legend.append(h('span', {}, '0'), Object.assign(h('i', {}), { style: `background:${RAMP_CSS}` }), h('span', {}, `${num(vMax, 2)} m/s`), h('span', { class: 'small' }, 'langsam bis schnell'));
@@ -262,8 +262,8 @@ export function createWlPanel({ stage, media, canvas, delay, controls, hooks, me
       if (settings.barKg != null) lines.push(`Kraft max ${num(m.fMax)} N`, `Leistung max ${num(m.pMax)} W`);
     }
     lines.push('Schätzwerte');
-    const start = result.samples[a.section.i0];
-    const shot = await makeSnapshot({ frame: canvas, drawOverlay: (ctx, W, H) => overlay.drawTo(ctx, W, H), lines, avoidX: start && start.ok ? start.x : 0 });
+    const start = a.path[a.section.i0] || result.samples[a.section.i0];
+    const shot = await makeSnapshot({ frame: canvas, drawOverlay: (ctx, W, H) => overlay.drawTo(ctx, W, H), lines, avoidX: start && start.x != null ? start.x : 0 });
     wlHooks.snapshotBox = shot.box;
     wlHooks.saved = await saveBlob(shot.blob, `Seitenspiegel Hantelbahn ${stamp()}.png`, 'image/png');
   }

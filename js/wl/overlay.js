@@ -24,20 +24,34 @@ export function createPathOverlay({ host, getMediaSize }) {
   function rect() { const b = host.getBoundingClientRect(), m = getMediaSize(); return { box: b, r: fitContain(b.width, b.height, m.w, m.h) }; }
 
   // Zeichenschritte fuer Bildschirm (SVG) und fuer das gespeicherte Bild (Canvas) aus derselben Quelle.
+  // Gezeichnet wird die geglaettete Bahn (model.path), nicht die rohen Messpunkte je Bild:
+  // Diese springen bei schneller Bewegung um einige Pixel. Zwischen den Punkten laeuft
+  // eine Kurve (Catmull-Rom), damit die Bahn auch bei wenigen Bildern pro Sekunde rund ist.
   function plan(r, lineW = 4) {
     const out = { plumb: null, segs: [], cursor: null, lineW };
     if (!model || !model.visible) return out;
-    const { samples, section, speeds, colorBySpeed, vMax } = model;
-    const px = (s) => ({ x: r.x + s.x * r.w, y: r.y + s.y * r.h });
-    const start = samples[section.i0];
-    if (start && start.ok) { const p = px(start); out.plumb = { x: p.x, y0: r.y, y1: r.y + r.h }; }
+    const { samples, section, speeds, colorBySpeed, vMax } = model, path = model.path || [];
+    const at = (i) => { const s = samples[i]; if (!s || !s.ok) return null; const q = path[i] || s; return { x: r.x + q.x * r.w, y: r.y + q.y * r.h }; };
+    const start = at(section.i0);
+    if (start) out.plumb = { x: start.x, y0: r.y, y1: r.y + r.h };
+    const color = (f) => (colorBySpeed ? speedColor(f) : PATH_COLOR), rel = (i) => (vMax > 0 ? Math.abs(speeds[i] || 0) / vMax : 0);
     for (let i = section.i0 + 1; i <= section.i1; i++) {
-      const a = samples[i - 1], b = samples[i];
-      if (!a.ok || !b.ok) continue;                       // Luecke: nichts zeichnen
-      const f = vMax > 0 ? Math.abs(speeds[i] || 0) / vMax : 0;
-      out.segs.push({ a: px(a), b: px(b), color: colorBySpeed ? speedColor(f) : PATH_COLOR });
+      const p1 = at(i - 1), p2 = at(i);
+      if (!p1 || !p2) continue;                           // Luecke: nichts zeichnen
+      const p0 = (i - 2 >= section.i0 && at(i - 2)) || p1, p3 = (i + 1 <= section.i1 && at(i + 1)) || p2;
+      const parts = Math.min(6, Math.max(1, Math.round(Math.hypot(p2.x - p1.x, p2.y - p1.y) / 6)));
+      let a = p1;
+      for (let k = 1; k <= parts; k++) {
+        const t = k / parts, t2 = t * t, t3 = t2 * t;
+        const b = k === parts ? p2 : {
+          x: 0.5 * (2 * p1.x + (p2.x - p0.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (3 * p1.x - p0.x - 3 * p2.x + p3.x) * t3),
+          y: 0.5 * (2 * p1.y + (p2.y - p0.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (3 * p1.y - p0.y - 3 * p2.y + p3.y) * t3),
+        };
+        out.segs.push({ a, b, color: color(rel(i - 1) + (rel(i) - rel(i - 1)) * t), end: k === parts });
+        a = b;
+      }
     }
-    if (cursor !== null) { const s = samples[indexAt(samples, cursor)]; if (s && s.ok) out.cursor = px(s); }
+    if (cursor !== null) out.cursor = at(indexAt(samples, cursor));
     return out;
   }
 
@@ -72,7 +86,7 @@ export function createPathOverlay({ host, getMediaSize }) {
     screen() {
       const { box, r } = rect(), p = plan(r);
       const abs = (q) => ({ x: q.x + box.left, y: q.y + box.top });
-      return { points: p.segs.map((s) => abs(s.b)), cursor: p.cursor ? abs(p.cursor) : null, plumbX: p.plumb ? p.plumb.x + box.left : null, colors: [...new Set(p.segs.map((s) => s.color))].length };
+      return { points: p.segs.map((s) => abs(s.b)), frames: p.segs.filter((s) => s.end).map((s) => abs(s.b)), cursor: p.cursor ? abs(p.cursor) : null, plumbX: p.plumb ? p.plumb.x + box.left : null, colors: [...new Set(p.segs.map((s) => s.color))].length };
     },
     // Fuer «Bild speichern»: dieselbe Bahn in ein Bild der Groesse W x H zeichnen.
     drawTo(ctx, W, H) {

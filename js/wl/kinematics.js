@@ -10,7 +10,8 @@ const REST_V = 0.12;                // m/s: darunter ruht die Hantel
 const REST_MIN_S = 0.15;
 const UP_V = 0.05;                  // m/s: ab hier zaehlt Aufwaertsbewegung
 const DROP_V = 3;                   // m/s abwaerts: fallen gelassene Hantel
-export const FIT = { v: 3, a: 4 };   // Nachbarn je Seite fuer Geschwindigkeit bzw. Beschleunigung
+export const FIT = { v: 3, a: 4, p: 4 };   // Nachbarn je Seite fuer Geschwindigkeit, Beschleunigung und die gezeichnete Bahn
+const OUTLIER_PX = 2;               // kleinster Sprung, der als Ausreisser gilt (Pixel der Analysegroesse)
 
 // Zeitachse in Sekunden aus den Kamerazeiten; bei Spruengen gilt die Uhr des Geraets.
 function timeAxis(samples) {
@@ -24,22 +25,50 @@ function timeAxis(samples) {
 
 // Ausgleichsparabel durch die Nachbarn eines Punktes: liefert geglaettete Lage,
 // Geschwindigkeit und Beschleunigung an dieser Stelle. Verwendet werden je Seite
-// die n naechsten gemessenen Punkte (use), hoechstens eine halbe Sekunde entfernt.
-// Ueberbrueckte Punkte zaehlen nicht als Messung: Ihre gerade Verbindung haette an
-// den Enden einen Knick und wuerde die Beschleunigung verfaelschen.
-function localFit(tau, val, use, i, n) {
+// die n naechsten gemessenen Punkte (use), hoechstens eine halbe Sekunde entfernt,
+// gewichtet nach der Staerke des Treffers (wt): Verwischte Bilder zaehlen weniger.
+// Ueberbrueckte Punkte und Ausreisser zaehlen nicht als Messung; ihre Lage ergibt
+// sich aus den Nachbarn.
+function localFit(tau, val, use, wt, i, n) {
   let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, b0 = 0, b1 = 0, b2 = 0, cnt = 0;
-  const add = (j) => { const d = tau[j] - tau[i], d2 = d * d; s0++; s1 += d; s2 += d2; s3 += d2 * d; s4 += d2 * d2; b0 += val[j]; b1 += val[j] * d; b2 += val[j] * d2; cnt++; };
+  const add = (j) => { const d = tau[j] - tau[i], d2 = d * d, q = wt[j]; s0 += q; s1 += q * d; s2 += q * d2; s3 += q * d2 * d; s4 += q * d2 * d2; b0 += q * val[j]; b1 += q * val[j] * d; b2 += q * val[j] * d2; cnt++; };
   if (use[i]) add(i);
   for (let j = i - 1, k = 0; j >= 0 && k < n && tau[i] - tau[j] <= 0.5; j--) if (use[j]) { add(j); k++; }
   for (let j = i + 1, k = 0; j < tau.length && k < n && tau[j] - tau[i] <= 0.5; j++) if (use[j]) { add(j); k++; }
   if (cnt < 3) return { p: val[i], v: 0, a: 0 };
   const det = s0 * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
-  if (Math.abs(det) < 1e-12) return { p: val[i], v: 0, a: 0 };
+  if (Math.abs(det) < 1e-12 * s0 * s0 * s0) return { p: val[i], v: 0, a: 0 };
   const c0 = (b0 * (s2 * s4 - s3 * s3) - s1 * (b1 * s4 - s3 * b2) + s2 * (b1 * s3 - s2 * b2)) / det;
   const c1 = (s0 * (b1 * s4 - b2 * s3) - b0 * (s1 * s4 - s3 * s2) + s2 * (s1 * b2 - s2 * b1)) / det;
   const c2 = (s0 * (s2 * b2 - s3 * b1) - s1 * (s1 * b2 - s2 * b1) + b0 * (s1 * s3 - s2 * s2)) / det;
   return { p: c0, v: c1, a: 2 * c2 };
+}
+
+// Ausreisser: einzelne Punkte, die deutlich neben der Verbindung ihrer beiden
+// Nachbarn liegen (z. B. ein verwischtes Bild, in dem der Kreis daneben sitzt).
+// Massstab ist die uebliche Abweichung in der Umgebung, damit gleichmaessige
+// Beschleunigung nicht als Ausreisser gilt. Rueckgabe: Feld mit 1 = Ausreisser.
+export function findOutliers(tau, X, Y, use, minDev) {
+  const n = tau.length, dev = new Float64Array(n), out = new Uint8Array(n);
+  const prev = (i) => { for (let j = i - 1; j >= 0 && tau[i] - tau[j] <= 0.25; j--) if (use[j]) return j; return -1; };
+  const next = (i) => { for (let j = i + 1; j < n && tau[j] - tau[i] <= 0.25; j++) if (use[j]) return j; return -1; };
+  for (let i = 0; i < n; i++) {
+    if (!use[i]) continue;
+    const a = prev(i), b = next(i);
+    if (a < 0 || b < 0) continue;
+    const f = (tau[i] - tau[a]) / (tau[b] - tau[a]);
+    dev[i] = Math.hypot(X[i] - (X[a] + (X[b] - X[a]) * f), Y[i] - (Y[a] + (Y[b] - Y[a]) * f));
+  }
+  for (let i = 0; i < n; i++) {
+    if (!(dev[i] > minDev)) continue;
+    const near = [];
+    for (let j = Math.max(0, i - 5); j <= Math.min(n - 1, i + 5); j++) if (j !== i && use[j]) near.push(dev[j]);
+    if (near.length < 4) continue;
+    near.sort((p, q) => p - q);
+    const a = prev(i), b = next(i);
+    if (dev[i] > 4 * 1.4826 * near[near.length >> 1] && dev[i] >= dev[a] && dev[i] >= dev[b]) out[i] = 1;
+  }
+  return out;
 }
 
 // Bewegungsabschnitte zwischen Ruhephasen; je Abschnitt Hub und hoechster Punkt.
@@ -113,14 +142,21 @@ export function analyze(samples, { plateCm = 45, barKg = null, w, h, r }, manual
   const n = samples.length, mPerPx = plateCm / 100 / (2 * r * h);
   const tau = timeAxis(samples), ok = samples.map((s) => !!s.ok), use = samples.map((s) => !!s.ok && !s.bridged);
   const X = samples.map((s) => (s.ok ? s.x * w * mPerPx : 0)), Y = samples.map((s) => (s.ok ? -s.y * h * mPerPx : 0)); // oben ist positiv
-  const S = new Array(n).fill(null);
+  const bad = findOutliers(tau, X, Y, use, OUTLIER_PX * mPerPx);
+  for (let i = 0; i < n; i++) if (bad[i]) use[i] = false;
+  // Gewicht je Punkt: Staerke des Treffers im Verhaeltnis zur ueblichen Staerke
+  const scores = samples.filter((s, i) => use[i] && s.score > 0).map((s) => s.score).sort((p, q) => p - q), mid = scores.length ? scores[scores.length >> 1] : 0;
+  const wt = samples.map((s, i) => (use[i] ? (mid > 0 && s.score > 0 ? Math.min(1, Math.max(0.2, s.score / mid)) ** 2 : 1) : 0));
+  const S = new Array(n).fill(null), path = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
     if (!ok[i]) continue;
-    const fx = localFit(tau, X, use, i, FIT.v), fy = localFit(tau, Y, use, i, FIT.v), ay = localFit(tau, Y, use, i, FIT.a).a;
+    const fx = localFit(tau, X, use, wt, i, FIT.v), fy = localFit(tau, Y, use, wt, i, FIT.v), ay = localFit(tau, Y, use, wt, i, FIT.a).a;
     S[i] = { tau: tau[i], X: fx.p, H: fy.p, vx: fx.v, vy: fy.v, ay };
+    // Gezeichnete Bahn: etwas staerker geglaettet, als Anteil der Bildgroesse wie die Messpunkte
+    path[i] = { x: localFit(tau, X, use, wt, i, FIT.p).p / (w * mPerPx), y: -localFit(tau, Y, use, wt, i, FIT.p).p / (h * mPerPx) };
   }
   const first = S.findIndex(Boolean), last = n - 1 - [...S].reverse().findIndex(Boolean);
-  if (first < 0) return { ok: false, flags: { noLift: true, implausible: false }, series: [], section: null, metrics: null, mPerPx };
+  if (first < 0) return { ok: false, flags: { noLift: true, implausible: false }, series: [], path: [], section: null, metrics: null, mPerPx };
   const auto = findLift(S);
   let section;
   if (manual && S[manual.i0] && S[manual.i1] && manual.i1 > manual.i0) section = { i0: manual.i0, i1: manual.i1, auto: false };
@@ -133,7 +169,7 @@ export function analyze(samples, { plateCm = 45, barKg = null, w, h, r }, manual
     F: barKg ? barKg * (G + S[i].ay) : null, P: barKg ? barKg * (G + S[i].ay) * S[i].vy : null,
   } : null));
   return {
-    ok: true, mPerPx, series, section, autoSection: auto,
+    ok: true, mPerPx, series, path, outliers: bad.reduce((c, v) => c + v, 0), section, autoSection: auto,
     metrics: noLift ? null : { ...m, at: Object.fromEntries(Object.entries(m.at).map(([k, i]) => [k, samples[i].t])) },
     flags: { noLift, implausible: m.implausible },
   };

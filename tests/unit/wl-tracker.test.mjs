@@ -85,3 +85,40 @@ test('Lücken am Rand werden nicht überbrückt', () => {
   assert.deepEqual(s.map((v) => v.ok), [false, true, true, true, false]);
   assert.deepEqual([s[2].x, s[2].y], [2, 3]);
 });
+
+// --- Schnelle, verwischte Bewegung (Echtzeit-Aufnahme) ---
+// Hantel beschleunigt auf 16 Pixel je Bild, bremst und kehrt um; jedes Bild ist um den halben Weg verwischt.
+function fastLift(i) {
+  const u = Math.min(1, Math.max(0, (i - 8) / 30)), s = u * u * u * (10 - 15 * u + 6 * u * u);
+  return { x: 120 + 10 * Math.sin(Math.PI * u), y: 560 - 250 * s, r: R, angle: i * 0.3 };
+}
+function runFast({ hide = () => false, wrongAt = -1 } = {}) {
+  const first = fastLift(0), start = fitCircleAt(makeFrame(W, H, { plate: first }), W, H, first.x + 4, first.y - 3);
+  const tr = createTracker(start), out = [];
+  for (let i = 1; i < 55; i++) {
+    const p = fastLift(i), v = Math.abs(p.y - fastLift(i - 1).y);
+    // wrongAt: ein Bild, in dem die Scheibe noch an der alten Stelle erscheint (ungenauer Treffer im verwischten Bild)
+    const shown = i === wrongAt ? fastLift(i - 1) : p;
+    const s = tr.step(makeFrame(W, H, { plate: hide(i) ? null : shown, seed: i, blurY: v * 0.6 }), W, H);
+    out.push({ i, ok: s.ok, weak: !!s.weak, err: s.ok ? Math.hypot(s.x - p.x, s.y - p.y) : null, v });
+  }
+  return out;
+}
+test('Verwischte Scheibe in schneller Bewegung wird weiter verfolgt', () => {
+  const out = runFast();
+  const fast = out.filter((s) => s.v >= 8);
+  assert.ok(fast.length >= 12, `${fast.length} schnelle Bilder`);
+  assert.ok(fast.filter((s) => s.ok).length >= fast.length - 1, `gefunden ${fast.filter((s) => s.ok).length} von ${fast.length}`);
+  assert.ok(Math.max(...out.filter((s) => s.ok).map((s) => s.err)) <= 7, 'Treffer liegen bei der Scheibe');
+  assert.ok(out.slice(-8).every((s) => s.ok && s.err <= 1.5), 'in Ruhe wieder genau');
+});
+test('Ein ungenauer Treffer bringt die Verfolgung nicht aus dem Tritt', () => {
+  const out = runFast({ wrongAt: 22 });                     // mitten in der schnellsten Phase
+  const after = out.filter((s) => s.i > 22 && s.i <= 34);
+  assert.ok(after.filter((s) => s.ok).length >= after.length - 1, `danach gefunden ${after.filter((s) => s.ok).length} von ${after.length}`);
+});
+test('Verdeckt in der Bewegung: es wird nichts geraten, danach wiedergefunden', () => {
+  const out = runFast({ hide: (i) => i >= 18 && i < 28 });
+  assert.ok(out.filter((s) => s.i >= 18 && s.i < 28).every((s) => !s.ok), 'während des Verdeckens kein Punkt');
+  assert.ok(out.slice(-6).every((s) => s.ok && s.err <= 1.5), 'danach wieder gefunden');
+});

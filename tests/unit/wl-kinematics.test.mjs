@@ -147,3 +147,54 @@ test('Stelle im Rückblick findet die passende Probe', () => {
   const s = [{ t: 10 }, { t: 20 }, { t: 30 }];
   assert.deepEqual([5, 10, 25, 99].map((p) => indexAt(s, p)), [0, 0, 1, 2]);
 });
+
+// --- Geglaettete Bahn fuer die Anzeige ---
+// Wie stark eine Bahn quer ruckelt: Abstand jedes Punktes von der Mitte seiner beiden Nachbarn (Pixel).
+const jitterPx = (p) => { let s = 0, n = 0; for (let i = 1; i < p.length - 1; i++) if (p[i - 1] && p[i] && p[i + 1]) { s += ((p[i].x - (p[i - 1].x + p[i + 1].x) / 2) * W) ** 2; n++; } return Math.sqrt(s / n); };
+test('Gezeichnete Bahn ist geglättet: Zickzack der Messpunkte verschwindet, die Form bleibt', () => {
+  const L = { start: 2, hub: 1.2, dur: 1.125 }, dev = (t) => 0.05 * Math.sin(2 * Math.PI * clamp((t - 2) / 1.125)); // S-Kurve 5 cm
+  const clean = make(lifts([L]), { dev }), noisy = make(lifts([L]), { dev });
+  noisy.forEach((s, i) => { s.x += ((i % 2 ? 1 : -1) * 3) / W; });              // jedes Bild 3 Pixel nach links oder rechts
+  const r = analyze(noisy, OPT);
+  assert.equal(r.path.length, noisy.length);
+  const before = jitterPx(noisy), after = jitterPx(r.path);
+  assert.ok(before > 5 && after < before / 5, `Ruckeln ${before.toFixed(2)} -> ${after.toFixed(2)} Pixel`);
+  let worst = 0;
+  for (let i = r.section.i0; i <= r.section.i1; i++) worst = Math.max(worst, Math.hypot((r.path[i].x - clean[i].x) * W, (r.path[i].y - clean[i].y) * H));
+  assert.ok(worst <= 2.5, `grösste Abweichung von der wahren Bahn ${worst.toFixed(2)} Pixel`);
+  near(r.metrics.maxHeightCm, 120, 1.5, 'Höhe');
+  near(r.metrics.devRightCm + r.metrics.devLeftCm, 10, 2, 'S-Kurve bleibt erhalten (5 cm nach links und 5 cm nach rechts)');
+});
+test('Einzelner Ausreisser wird erkannt und verfälscht weder Bahn noch Werte', () => {
+  const L = { start: 2, hub: 1.2, dur: 1.125 };
+  const clean = make(lifts([L])), s = make(lifts([L]));
+  const k = s.findIndex((v) => v.t >= 1000 + 2500);                              // mitten im Lift
+  s[k] = { ...s[k], x: s[k].x + 14 / W, y: s[k].y - 9 / H };
+  const r = analyze(s, OPT);
+  assert.equal(r.outliers, 1);
+  assert.ok(Math.hypot((r.path[k].x - clean[k].x) * W, (r.path[k].y - clean[k].y) * H) <= 1.5, 'Bahn läuft am Ausreisser vorbei');
+  near(r.metrics.vMax, 2.0, 0.1, 'v max');
+  near(r.metrics.maxHeightCm, 120, 1, 'Höhe');
+});
+test('Gleichmässige Bewegung und Beschleunigung gelten nicht als Ausreisser', () => {
+  const r = analyze(make(lifts([{ start: 1, hub: 1.6, dur: 0.8 }, { start: 3.5, hub: 0.5, dur: 0.45 }]), { fps: 15 }), OPT);
+  assert.equal(r.outliers, 0);
+});
+test('Schwache Treffer (verwischte Bilder) zählen weniger', () => {
+  const L = { start: 2, hub: 1.2, dur: 1.125 };
+  const clean = make(lifts([L])), s = make(lifts([L]));
+  s.forEach((v, i) => { v.score = 0.1; if (i % 3 === 0) { v.score = 0.03; v.x += ((i % 2 ? 1 : -1) * 4) / W; } });   // jedes dritte Bild schwach und 4 Pixel daneben
+  const weighted = analyze(s, OPT), plain = analyze(s.map((v) => ({ ...v, score: 0.1 })), OPT);
+  const err = (r) => { let e = 0, n = 0; for (let i = r.section.i0; i <= r.section.i1; i++) { e += Math.abs(r.path[i].x - clean[i].x) * W; n++; } return e / n; };
+  assert.ok(err(weighted) < err(plain) * 0.6, `mittlere Abweichung ${err(weighted).toFixed(2)} statt ${err(plain).toFixed(2)} Pixel`);
+});
+test('Bahn hat an verlorenen Stellen keinen Punkt, an überbrückten einen aus den Nachbarn', () => {
+  const s = make(lifts([{ start: 2, hub: 1.2, dur: 1.125 }]));
+  const a = s.findIndex((v) => v.t >= 1000 + 2400);
+  for (let i = a; i < a + 4; i++) { const f = (i - a + 1) / 5; s[i] = { ...s[i], x: s[a - 1].x + (s[a + 4].x - s[a - 1].x) * f, y: s[a - 1].y + (s[a + 4].y - s[a - 1].y) * f, bridged: true }; }
+  for (let i = 10; i < 30; i++) s[i] = { ...s[i], ok: false, x: null, y: null };
+  const truth = make(lifts([{ start: 2, hub: 1.2, dur: 1.125 }]));
+  const r = analyze(s, OPT);
+  assert.ok(r.path.slice(10, 30).every((p) => p === null));
+  for (let i = a; i < a + 4; i++) assert.ok(Math.hypot((r.path[i].x - truth[i].x) * W, (r.path[i].y - truth[i].y) * H) <= 2, `überbrückter Punkt ${i - a} liegt auf der Kurve statt auf der Geraden`);
+});

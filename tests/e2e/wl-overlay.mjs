@@ -21,6 +21,22 @@ check('Bahn, Lotlinie und Punkt liegen über dem Bild', d.segs > 20 && d.plumb =
 let e = await pathError(player, truth);
 check('Bahn folgt der wahren Bahn (Mittel ≤ 2 cm, grösste ≤ 5 cm)', e.mean <= 2 && e.max <= 5, `Mittel ${e.mean.toFixed(2)} cm, grösste ${e.max.toFixed(2)} cm`);
 
+// Die Bahn ist eine geglättete Kurve, kein Streckenzug von Bild zu Bild
+const drawn = await player.evaluate(() => window.__ssp.wl.path());
+let bend = 0;
+for (let i = 1; i < drawn.points.length - 1; i++) {
+  const a = drawn.points[i - 1], b = drawn.points[i], c = drawn.points[i + 1], l1 = Math.hypot(b.x - a.x, b.y - a.y), l2 = Math.hypot(c.x - b.x, c.y - b.y);
+  if (l1 > 1.5 && l2 > 1.5) bend = Math.max(bend, Math.abs(Math.atan2((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y))) * 180 / Math.PI);
+}
+check('Bahn ist rund gezeichnet (kein Knick über 20°)', drawn.points.length >= drawn.frames.length && drawn.frames.length > 20 && bend < 20, `${drawn.points.length} Zeichenpunkte für ${drawn.frames.length} Bilder, grösster Knick ${bend.toFixed(1)}°`);
+// Auf einem grossen Bildschirm liegen die Bildpunkte weiter auseinander: Dazwischen läuft eine Kurve
+await player.setViewportSize({ width: 1800, height: 1350 });
+await sleep(400);
+const big = await player.evaluate(() => window.__ssp.wl.path());
+check('Grosser Bildschirm: Kurve mit Zwischenpunkten zwischen den Bildern', big.points.length > big.frames.length * 1.3, `${big.points.length} Zeichenpunkte für ${big.frames.length} Bilder`);
+await player.setViewportSize({ width: 1280, height: 720 });
+await sleep(400);
+
 // Lotlinie: senkrecht durch die Startposition, über die ganze Bildhöhe
 const start = await toScreen(player, rest.x, rest.y), tl = await toScreen(player, 0, 0), br = await toScreen(player, 1, 1);
 const pl = await player.evaluate(() => { const l = document.querySelector('.wl-path .plumb:not(.halo)'), b = document.querySelector('.wl-path').getBoundingClientRect(); return { x1: +l.getAttribute('x1') + b.left, x2: +l.getAttribute('x2') + b.left, y1: +l.getAttribute('y1') + b.top, y2: +l.getAttribute('y2') + b.top, dash: getComputedStyle(l).strokeDasharray }; });

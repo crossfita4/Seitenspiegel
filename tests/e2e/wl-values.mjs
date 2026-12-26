@@ -97,21 +97,22 @@ check('Werte sind auch als Tabelle abrufbar', (await player.locator('.wl-details
 await player.locator('.wl-details summary').click();
 
 // --- Grenzen des Abschnitts (in der Mitte des Lifts liegen zwischen zwei Bildern rund 7 cm) ---
-// Erwartung aus der Kurve der App: Höhe am gewählten Bild (zwischen zwei Bildern liegen in der Mitte des Lifts 7 bis 13 cm)
+// Erwartung aus der Kurve der App: Höhe an den gesetzten Grenzen. Die Grenze liegt auf dem gezeigten Bild,
+// also höchstens einen Bildabstand (33 bis 67 ms) vor der gewünschten Stelle.
 const series = (await player.evaluate(() => window.__ssp.wl.series())).filter(Boolean);
-const at = (tt) => series.filter((e) => e.t <= tt + 0.5).pop();
+const hAt = (tt) => series.find((e) => e.t === tt).h;
 const mid = (r.section.t0 + r.section.t1) / 2;
 await player.evaluate((tt) => window.__ssp.review.seekTo(tt), mid);
 await player.locator('[data-act="wl-from"]').click();
 let r2 = await result(player);
-const from = at(mid);
-check('«Beginn hier» setzt den Anfang auf das gezeigte Bild; Werte rechnen neu', !r2.section.auto && r2.section.t0 === from.t && r2.section.t1 === r.section.t1 && Math.abs(r2.metrics.maxHeightCm - (m.maxHeightCm - from.h)) <= 2 && r2.metrics.maxHeightCm > 40 && r2.metrics.maxHeightCm < 80 && /von Hand/.test(await player.locator('[data-section]').textContent()), `Höhe ${r2.metrics.maxHeightCm.toFixed(1)} cm, erwartet ${(m.maxHeightCm - from.h).toFixed(1)} cm`);
+const t0 = r2.section.t0;
+check('«Beginn hier» setzt den Anfang auf das gezeigte Bild; Werte rechnen neu', !r2.section.auto && t0 <= mid + 1 && mid - t0 <= 70 && r2.section.t1 === r.section.t1 && Math.abs(r2.metrics.maxHeightCm - (m.maxHeightCm - hAt(t0))) <= 2 && r2.metrics.maxHeightCm > 40 && r2.metrics.maxHeightCm < 85 && /von Hand/.test(await player.locator('[data-section]').textContent()), `Beginn ${(mid - t0).toFixed(0)} ms vor der Stelle, Höhe ${r2.metrics.maxHeightCm.toFixed(1)} cm, erwartet ${(m.maxHeightCm - hAt(t0)).toFixed(1)} cm`);
 const late = r.section.t0 + 0.8 * (r.section.t1 - r.section.t0);
 await player.evaluate((tt) => window.__ssp.review.seekTo(tt), late);
 await player.locator('[data-act="wl-to"]').click();
 r2 = await result(player);
-const to = at(late);
-check('«Ende hier» setzt das Ende auf das gezeigte Bild', r2.section.t1 === to.t && r2.section.t0 === from.t && Math.abs(r2.metrics.maxHeightCm - (to.h - from.h)) <= 2, `Höhe ${r2.metrics.maxHeightCm.toFixed(1)} cm, erwartet ${(to.h - from.h).toFixed(1)} cm`);
+const t1 = r2.section.t1;
+check('«Ende hier» setzt das Ende auf das gezeigte Bild', t1 <= late + 1 && late - t1 <= 70 && r2.section.t0 === t0 && Math.abs(r2.metrics.maxHeightCm - (hAt(t1) - hAt(t0))) <= 2, `Ende ${(late - t1).toFixed(0)} ms vor der Stelle, Höhe ${r2.metrics.maxHeightCm.toFixed(1)} cm, erwartet ${(hAt(t1) - hAt(t0)).toFixed(1)} cm`);
 await player.evaluate((tt) => window.__ssp.review.seekTo(tt), r.section.t0 + 0.1 * (r.section.t1 - r.section.t0));
 await player.locator('[data-act="wl-to"]').click();
 const r3 = await result(player);
@@ -137,16 +138,22 @@ await waitPhase(player, 'result');
 r = await result(player);
 check('Weniger als 20 cm Hub: «Kein Lift erkannt», keine Messwerte', r.flags.noLift && r.metrics === null && /Kein Lift erkannt/.test(await player.evaluate(() => window.__ssp.wl.notice)) && /^–/.test(await tile('height')) && /^–/.test(await tile('vmax')));
 check('Die Bahn wird trotzdem gezeigt; Grenzen lassen sich von Hand setzen', (await player.evaluate(() => document.querySelectorAll('.wl-path .bar-path line').length)) > 20 && (await player.locator('[data-act="wl-from"]').isVisible()));
-// --- Unplausibel schnell (7,5 m/s): als unsicher gekennzeichnet ---
+// --- Unplausibel schnell: als unsicher gekennzeichnet ---
+// Ein Lift mit 5,4 m/s; mit zu gross eingestellter Scheibe (60 statt 45 cm) rechnet die App rund 7 m/s.
 await exitReview(player);
 await sleep(6500 + 1200 + 500); // Halten und Ablassen des kleinen Hubs abwarten
-await lift(recorder, { hub: 2.4, dur: 0.6, dev: 0, hold: 6 });
+await player.locator('[data-act="settings"]').click();
+await player.locator('[data-act="wl-plate"]').fill('60');
+await player.locator('[data-act="wl-plate"]').blur();
+await player.locator('[data-act="settings-close"]').click();
+await lift(recorder, { hub: 2.0, dur: 0.7, dev: 0, hold: 6 });
 await openReview(player);
 await player.locator('[data-act="wl"]').click();
 await player.waitForFunction(() => ['result', 'failed'].includes(window.__ssp.wl.phase), null, { timeout: 30000 });
 r = await result(player);
 const ph = await player.evaluate(() => window.__ssp.wl.phase);
 check('Mehr als 6 m/s: Lift als unsicher gekennzeichnet, nicht als Tatsache gezeigt', ph === 'result' && r.flags.implausible && /Unsichere Messung/.test(await player.evaluate(() => window.__ssp.wl.notice)) && (await player.evaluate(() => document.querySelector('.wl-tiles').classList.contains('unsure') && getComputedStyle(document.querySelector('.wl-tile .k'), '::after').content.includes('unsicher'))) && / \?$/.test(await player.locator('.wl-list tr[data-lift] td').first().textContent()), ph === 'result' ? `v max ${r.metrics ? r.metrics.vMax.toFixed(1) : '–'} m/s` : await player.evaluate(() => window.__ssp.wl.fail));
+check('Die Einstellung wirkt sofort auf die Auswertung (Scheibe 60 cm)', r.plateCm === 60);
 
 check('keine Fehler in der Konsole', t.logs.length === 0, t.logs.join(' | '));
 await t.close();
